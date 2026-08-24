@@ -31,7 +31,34 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
     color: "#f87171",
     icon: "🔴",
   },
+  healer: {
+    kind: "healer",
+    name: "Целитель",
+    baseHp: 32,
+    baseSpeed: 0.85,
+    baseDamage: 1,
+    baseGold: 7,
+    color: "#4ade80",
+    icon: "💉",
+  },
+  splitter: {
+    kind: "splitter",
+    name: "Делитель",
+    baseHp: 42,
+    baseSpeed: 1.0,
+    baseDamage: 2,
+    baseGold: 6,
+    color: "#c084fc",
+    icon: "🟣",
+  },
 };
+
+export const HEAL_PULSE_INTERVAL = 4;
+export const HEAL_PULSE_RADIUS = 1.8;
+export const HEAL_PULSE_FRACTION = 0.12;
+export const SPLIT_CHILD_HP_FRACTION = 0.4;
+export const SPLIT_CHILD_GOLD_FRACTION = 0.3;
+export const SPLIT_CHILD_COUNT = 2;
 
 export const BOSS_DEFS: BossDef[] = [
   {

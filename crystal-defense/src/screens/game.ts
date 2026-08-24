@@ -3,7 +3,9 @@ import { GRID_COLS, GRID_ROWS } from "../engine/grid";
 import { TOWER_DEFS, TOWER_ORDER, runUpgradeCost, sellRefund, MAX_RUN_LEVEL } from "../engine/towerDefs";
 import { findChoice, getChoices } from "../engine/towerUpgradeTree";
 import { relicById } from "../engine/relics";
-import { MetaSave, RelicDef, RunSnapshot, TowerId } from "../engine/types";
+import { RunSaveData, clearRun, saveRun } from "../engine/runSave";
+import { GameEvent, MetaSave, RelicDef, RunSnapshot, TowerId } from "../engine/types";
+import * as sound from "../sound";
 import type { Screen } from "../main";
 
 interface GameCallbacks {
@@ -11,7 +13,13 @@ interface GameCallbacks {
   onRunEnded: (result: { wave: number; bossesDefeated: number; itemsFound: number; gemsEarned: number }) => void;
 }
 
-export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: Screen) => void): HTMLElement {
+export function renderGame(
+  meta: MetaSave,
+  callbacks: GameCallbacks,
+  goto: (s: Screen) => void,
+  resumeData?: RunSaveData
+): HTMLElement {
+  sound.unlockAudio();
   const root = document.createElement("div");
   root.className = "game-screen";
   root.innerHTML = `
@@ -22,6 +30,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
         <span id="hp-label" style="font-size:.72rem;color:var(--muted);white-space:nowrap;">100/100</span>
       </div>
       <div class="hud-badge">💰 <span id="gold-label">0</span></div>
+      <button class="pause-btn" id="mute-btn" aria-label="Звук">🔊</button>
       <button class="pause-btn" id="speed-btn" aria-label="Скорость игры">1x</button>
       <button class="pause-btn" id="pause-btn" aria-label="Пауза">⏸</button>
     </div>
@@ -63,6 +72,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   const openShopBtn = root.querySelector<HTMLButtonElement>("#open-shop")!;
   const pauseBtn = root.querySelector<HTMLButtonElement>("#pause-btn")!;
   const speedBtn = root.querySelector<HTMLButtonElement>("#speed-btn")!;
+  const muteBtn = root.querySelector<HTMLButtonElement>("#mute-btn")!;
   const pauseOverlay = root.querySelector<HTMLDivElement>("#pause-overlay")!;
   const resumeBtn = root.querySelector<HTMLButtonElement>("#resume-btn")!;
   const quitBtn = root.querySelector<HTMLButtonElement>("#quit-btn")!;
@@ -102,13 +112,66 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
     towerButtons.set(id, btn);
   }
 
+  function handleGameEvent(event: GameEvent) {
+    switch (event.type) {
+      case "shoot":
+        sound.sfxShoot(event.towerId);
+        break;
+      case "explosion":
+        sound.sfxExplosion();
+        break;
+      case "kill":
+        sound.sfxKill(event.isElite, event.isBoss);
+        break;
+      case "crystalHit":
+        sound.sfxCrystalHit();
+        break;
+      case "waveStart":
+        sound.sfxWaveStart(event.isBoss);
+        break;
+      case "waveClear":
+        sound.sfxWaveClear();
+        break;
+      case "relic":
+        sound.sfxRelic(event.rarity);
+        break;
+      case "gold":
+        sound.sfxGold();
+        break;
+      case "bossSpawn":
+        sound.sfxBossSpawn();
+        break;
+      case "gameOver":
+        sound.sfxGameOver();
+        break;
+    }
+  }
+
+  let engineReady = false;
+  let lastAutosaveAt = 0;
+  function autosaveThrottled() {
+    if (!engineReady) return;
+    const now = performance.now();
+    if (now - lastAutosaveAt < 2000) return;
+    lastAutosaveAt = now;
+    saveRun(engine.serialize());
+  }
+
   const engine = new GameEngine(meta, {
-    onSnapshot: (snap) => updateHud(snap),
+    onSnapshot: (snap) => {
+      updateHud(snap);
+      autosaveThrottled();
+    },
     onGemsEarned: (n) => callbacks.onGemsEarned(n),
     onRunEnded: (result) => {
+      clearRun();
       setTimeout(() => callbacks.onRunEnded(result), 400);
     },
+    onEvent: handleGameEvent,
   });
+  engineReady = true;
+
+  if (resumeData) engine.loadSnapshot(resumeData);
 
   function resize() {
     const rect = wrap.getBoundingClientRect();
@@ -296,11 +359,20 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   }
   pauseBtn.addEventListener("click", () => setPaused(!paused));
   resumeBtn.addEventListener("click", () => setPaused(false));
-  quitBtn.addEventListener("click", () => goto("menu"));
+  quitBtn.addEventListener("click", () => {
+    saveRun(engine.serialize());
+    goto("menu");
+  });
 
   speedBtn.addEventListener("click", () => {
     speedIndex = (speedIndex + 1) % SPEED_STEPS.length;
     speedBtn.textContent = `${SPEED_STEPS[speedIndex]}x`;
+  });
+
+  muteBtn.textContent = sound.isMuted() ? "🔇" : "🔊";
+  muteBtn.addEventListener("click", () => {
+    sound.setMuted(!sound.isMuted());
+    muteBtn.textContent = sound.isMuted() ? "🔇" : "🔊";
   });
 
   openShopBtn.addEventListener("click", () => openShopModal());
@@ -367,6 +439,15 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
+
+  document.addEventListener("visibilitychange", () => {
+    if (!canvas.isConnected) return;
+    if (document.hidden) saveRun(engine.serialize());
+  });
+  window.addEventListener("pagehide", () => {
+    if (!canvas.isConnected) return;
+    saveRun(engine.serialize());
+  });
 
   if (import.meta.env.DEV) (window as any).__engine = engine;
 

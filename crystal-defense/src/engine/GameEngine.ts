@@ -9,15 +9,26 @@ import {
   runUpgradeCost,
   sellRefund,
 } from "./towerDefs";
-import { ENEMY_DEFS, bossForWave } from "./enemyDefs";
+import {
+  ENEMY_DEFS,
+  HEAL_PULSE_FRACTION,
+  HEAL_PULSE_INTERVAL,
+  HEAL_PULSE_RADIUS,
+  SPLIT_CHILD_COUNT,
+  SPLIT_CHILD_GOLD_FRACTION,
+  SPLIT_CHILD_HP_FRACTION,
+  bossForWave,
+} from "./enemyDefs";
 import { computeRunModifiers, rollRelic, relicById, RunModifiers } from "./relics";
 import { metaEffect } from "./metaUpgrades";
 import { generateWave, SpawnEntry, WavePlan } from "./waveGen";
 import { TIER1_LEVEL, TIER2_LEVEL, computeUpgradeEffects, findChoice, getChoices } from "./towerUpgradeTree";
+import { RunSaveData, currentSaveVersion } from "./runSave";
 import {
   Cell,
   ChestDrop,
   EnemyInstance,
+  GameEvent,
   GamePhase,
   MetaSave,
   Projectile,
@@ -43,6 +54,7 @@ export interface EngineCallbacks {
   onSnapshot: (snapshot: RunSnapshot) => void;
   onGemsEarned: (amount: number) => void;
   onRunEnded: (result: { wave: number; bossesDefeated: number; itemsFound: number; gemsEarned: number }) => void;
+  onEvent?: (event: GameEvent) => void;
 }
 
 let uidCounter = 1;
@@ -111,6 +123,69 @@ export class GameEngine {
     this.callbacks.onSnapshot(this.getSnapshot());
   }
 
+  private emitEvent(event: GameEvent) {
+    this.callbacks.onEvent?.(event);
+  }
+
+  serialize(): RunSaveData {
+    return {
+      version: currentSaveVersion(),
+      towers: this.towers,
+      enemies: this.enemies,
+      chests: this.chests,
+      relics: this.relics,
+      blocked: Array.from(this.blocked),
+      gold: this.gold,
+      crystalHp: this.crystalHp,
+      crystalMaxHp: this.crystalMaxHp,
+      crystalShields: this.crystalShields,
+      wave: this.wave,
+      phase: this.phase,
+      time: this.time,
+      spawnQueue: this.spawnQueue,
+      spawnTimer: this.spawnTimer,
+      currentWavePlan: this.currentWavePlan,
+      bossesDefeated: this.bossesDefeated,
+      itemsFound: this.itemsFound,
+      shopPurchaseCounts: this.shopPurchaseCounts,
+    };
+  }
+
+  loadSnapshot(data: RunSaveData) {
+    this.towers = data.towers;
+    this.enemies = data.enemies;
+    this.chests = data.chests;
+    this.relics = data.relics;
+    this.modifiers = computeRunModifiers(this.relics);
+    this.blocked = new Set(data.blocked);
+    this.path = findFullPath((c, r) => this.blocked.has(`${c},${r}`)) ?? this.path;
+    this.gold = data.gold;
+    this.crystalHp = data.crystalHp;
+    this.crystalMaxHp = data.crystalMaxHp;
+    this.crystalShields = data.crystalShields;
+    this.wave = data.wave;
+    this.phase = data.phase;
+    this.time = data.time;
+    this.spawnQueue = data.spawnQueue;
+    this.spawnTimer = data.spawnTimer;
+    this.currentWavePlan = data.currentWavePlan;
+    this.bossesDefeated = data.bossesDefeated;
+    this.itemsFound = data.itemsFound;
+    this.shopPurchaseCounts = data.shopPurchaseCounts;
+    this.projectiles = [];
+    this.selectedTowerUid = null;
+    this.recomputeBrittleIce();
+    const maxUid = Math.max(
+      0,
+      ...this.towers.map((t) => t.uid),
+      ...this.enemies.map((e) => e.uid),
+      ...this.chests.map((c) => c.uid)
+    );
+    if (uidCounter <= maxUid) uidCounter = maxUid + 1;
+    this.dirty = true;
+    this.emit();
+  }
+
   getSnapshot(): RunSnapshot {
     return {
       phase: this.phase,
@@ -164,6 +239,7 @@ export class GameEngine {
     this.towers.push({ uid: nextUid(), defId, col, row, runLevel: 1, cooldown: 0 });
     this.applyNewPath(newPath);
     this.recomputeBrittleIce();
+    this.emitEvent({ type: "gold" });
     this.dirty = true;
     this.emit();
     return true;
@@ -208,6 +284,7 @@ export class GameEngine {
     if (nextLevel === TIER1_LEVEL) tower.tier1Choice = choiceId;
     if (nextLevel === TIER2_LEVEL) tower.tier2Choice = choiceId;
     this.recomputeBrittleIce();
+    this.emitEvent({ type: "gold" });
     this.dirty = true;
     this.emit();
     return true;
@@ -256,6 +333,7 @@ export class GameEngine {
       this.gold -= cost;
       this.crystalHp = Math.min(this.crystalMaxHp, this.crystalHp + 30);
       this.setMessage("Кристалл восстановлен");
+      this.emitEvent({ type: "gold" });
       this.emit();
       return true;
     }
@@ -271,6 +349,7 @@ export class GameEngine {
         e.slowFactor = Math.max(e.slowFactor, 0.5);
       }
       this.setMessage("Враги заморожены!");
+      this.emitEvent({ type: "gold" });
       this.emit();
       return true;
     }
@@ -284,6 +363,7 @@ export class GameEngine {
     }
     this.gold -= cost;
     this.shopPurchaseCounts[id] = timesBought + 1;
+    this.emitEvent({ type: "gold" });
     this.relics.push(id);
     this.modifiers = computeRunModifiers(this.relics);
     this.setMessage(`Куплено: ${item.name}`);
@@ -315,6 +395,7 @@ export class GameEngine {
     this.spawnTimer = 0;
     this.phase = "wave-active";
     this.setMessage(plan.isBossWave ? `Волна ${this.wave}: приближается босс!` : `Волна ${this.wave} началась`);
+    this.emitEvent({ type: "waveStart", isBoss: plan.isBossWave });
     this.emit();
   }
 
@@ -344,9 +425,13 @@ export class GameEngine {
         burnDps: 0,
         poisonUntil: 0,
         poisonDps: 0,
+        abilityTimer: HEAL_PULSE_INTERVAL,
+        isSplitChild: false,
+        lastHealPulseAt: -999,
       };
       this.enemies.push(enemy);
       this.bossPending = false;
+      this.emitEvent({ type: "bossSpawn" });
       return;
     }
     const def = ENEMY_DEFS[entry.kind as keyof typeof ENEMY_DEFS];
@@ -373,8 +458,36 @@ export class GameEngine {
       burnDps: 0,
       poisonUntil: 0,
       poisonDps: 0,
+      abilityTimer: HEAL_PULSE_INTERVAL,
+      isSplitChild: false,
+      lastHealPulseAt: -999,
     };
     this.enemies.push(enemy);
+  }
+
+  private spawnSplitChildren(parent: EnemyInstance) {
+    for (let i = 0; i < SPLIT_CHILD_COUNT; i++) {
+      const child: EnemyInstance = {
+        ...parent,
+        uid: nextUid(),
+        hp: Math.max(1, Math.round(parent.maxHp * SPLIT_CHILD_HP_FRACTION)),
+        maxHp: Math.max(1, Math.round(parent.maxHp * SPLIT_CHILD_HP_FRACTION)),
+        goldReward: Math.max(1, Math.round(parent.goldReward * SPLIT_CHILD_GOLD_FRACTION)),
+        isElite: false,
+        isBoss: false,
+        isSplitChild: true,
+        pos: { ...parent.pos },
+        pathIndex: parent.pathIndex,
+        slowUntil: 0,
+        slowFactor: 0,
+        stunUntil: 0,
+        burnUntil: 0,
+        burnDps: 0,
+        poisonUntil: 0,
+        poisonDps: 0,
+      };
+      this.enemies.push(child);
+    }
   }
 
   // ---------- combat ----------
@@ -486,6 +599,7 @@ export class GameEngine {
           antiEliteBonus: stats.fx.antiEliteBonus || undefined,
         });
       });
+      this.emitEvent({ type: "shoot", towerId: tower.defId });
     }
   }
 
@@ -502,6 +616,7 @@ export class GameEngine {
     if (idx === -1) return;
     this.enemies.splice(idx, 1);
     this.gold += enemy.goldReward * this.modifiers.goldMult;
+    this.emitEvent({ type: "kill", isElite: enemy.isElite, isBoss: enemy.isBoss });
 
     if (enemy.isBoss) {
       this.bossesDefeated += 1;
@@ -510,6 +625,10 @@ export class GameEngine {
       this.setMessage(`Босс ${enemy.name} повержен!`);
       return;
     }
+    if (enemy.kind === "splitter" && !enemy.isSplitChild) {
+      this.spawnSplitChildren(enemy);
+    }
+
     const chance = enemy.isElite ? 0.1 : 0.025;
     if (Math.random() < chance) {
       this.spawnChest(enemy.pos.col, enemy.pos.row, enemy.isElite ? "rare" : "common");
@@ -540,6 +659,7 @@ export class GameEngine {
         this.crystalShields += 1;
       }
       this.setMessage(`${relic.icon} Найдено: ${relic.name}`);
+      this.emitEvent({ type: "relic", rarity: chest.rarity });
       this.chests.splice(i, 1);
     }
   }
@@ -589,6 +709,7 @@ export class GameEngine {
         this.dealDamage(target, this.hitDamage(target, p));
         if (target.hp > 0) this.applyOnHitEffects(target, p);
         if (p.splashRadius) {
+          this.emitEvent({ type: "explosion" });
           for (const e of this.enemies) {
             if (e.uid === target.uid) continue;
             const d = Math.hypot(e.pos.col - target.pos.col, e.pos.row - target.pos.row);
@@ -612,6 +733,21 @@ export class GameEngine {
     for (const e of [...this.enemies]) {
       if (this.time < e.burnUntil) this.dealDamage(e, e.burnDps * dt);
       if (e.hp > 0 && this.time < e.poisonUntil) this.dealDamage(e, e.poisonDps * dt);
+    }
+  }
+
+  private tickAbilities(dt: number) {
+    for (const healer of this.enemies) {
+      if (healer.kind !== "healer") continue;
+      healer.abilityTimer -= dt;
+      if (healer.abilityTimer > 0) continue;
+      healer.abilityTimer = HEAL_PULSE_INTERVAL;
+      healer.lastHealPulseAt = this.time;
+      for (const e of this.enemies) {
+        const d = Math.hypot(e.pos.col - healer.pos.col, e.pos.row - healer.pos.row);
+        if (d > HEAL_PULSE_RADIUS) continue;
+        e.hp = Math.min(e.maxHp, e.hp + e.maxHp * HEAL_PULSE_FRACTION);
+      }
     }
   }
 
@@ -653,6 +789,7 @@ export class GameEngine {
       this.setMessage("Оберег поглотил удар!");
       return;
     }
+    this.emitEvent({ type: "crystalHit" });
     this.crystalHp -= e.damage;
     if (this.crystalHp <= 0) {
       this.crystalHp = 0;
@@ -663,6 +800,7 @@ export class GameEngine {
   private endRun() {
     if (this.phase === "crystal-destroyed") return;
     this.phase = "crystal-destroyed";
+    this.emitEvent({ type: "gameOver" });
     const gemsEarned = Math.floor(this.wave / 2);
     this.callbacks.onGemsEarned(gemsEarned);
     this.callbacks.onRunEnded({
@@ -687,6 +825,7 @@ export class GameEngine {
       const bonus = WAVE_CLEAR_GOLD_BASE + this.wave * 2;
       this.gold += bonus;
       this.setMessage(`Волна ${this.wave} зачищена! +${bonus} золота`);
+      this.emitEvent({ type: "waveClear" });
     }
   }
 
@@ -701,6 +840,7 @@ export class GameEngine {
     this.tickTowers(dt);
     this.tickProjectiles(dt);
     this.tickStatusEffects(dt);
+    this.tickAbilities(dt);
     this.tickEnemies(dt);
     this.tickChests();
     this.emit();
@@ -821,6 +961,16 @@ export class GameEngine {
       const cx = e.pos.col * cellSize;
       const cy = e.pos.row * cellSize;
       const radius = (e.isBoss ? 0.42 : e.isElite ? 0.34 : 0.28) * cellSize;
+
+      const pulseAge = this.time - e.lastHealPulseAt;
+      if (e.kind === "healer" && pulseAge >= 0 && pulseAge < 0.5) {
+        const t = pulseAge / 0.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, HEAL_PULSE_RADIUS * cellSize * t, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(74,222,128,${0.5 * (1 - t)})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
 
       if (e.isElite || e.isBoss) {
         ctx.beginPath();

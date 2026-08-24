@@ -1,5 +1,6 @@
 import "./style.css";
 import { loadMetaSave, saveMetaSave } from "./engine/metaSave";
+import { clearRun, loadRun } from "./engine/runSave";
 import { MetaSave } from "./engine/types";
 import { renderMenu } from "./screens/menu";
 import { renderMetaUpgrades } from "./screens/metaUpgrades";
@@ -16,11 +17,18 @@ const state: { meta: MetaSave; lastResult: RunResult | null } = {
   lastResult: null,
 };
 
+let resumeRequested = false;
+
 function goto(screen: Screen) {
   app.innerHTML = "";
   switch (screen) {
     case "menu":
-      app.appendChild(renderMenu(state.meta, goto));
+      app.appendChild(
+        renderMenu(state.meta, goto, loadRun() !== null, () => {
+          resumeRequested = true;
+          goto("game");
+        })
+      );
       break;
     case "meta":
       app.appendChild(renderMetaUpgrades(state.meta, () => saveMetaSave(state.meta), goto));
@@ -28,7 +36,10 @@ function goto(screen: Screen) {
     case "howto":
       app.appendChild(renderHowTo(goto));
       break;
-    case "game":
+    case "game": {
+      const resumeData = resumeRequested ? (loadRun() ?? undefined) : undefined;
+      resumeRequested = false;
+      if (!resumeData) clearRun();
       app.appendChild(
         renderGame(
           state.meta,
@@ -47,10 +58,12 @@ function goto(screen: Screen) {
               goto("gameover");
             },
           },
-          goto
+          goto,
+          resumeData
         )
       );
       break;
+    }
     case "gameover":
       app.appendChild(renderGameOver(state.meta, state.lastResult!, goto));
       break;

@@ -29,7 +29,7 @@ export interface TowerInstance {
   tier2Choice?: string;
 }
 
-export type EnemyKind = "grunt" | "runner" | "brute";
+export type EnemyKind = "grunt" | "runner" | "brute" | "healer" | "splitter";
 
 export interface EnemyDef {
   kind: EnemyKind;
@@ -73,6 +73,9 @@ export interface EnemyInstance {
   burnDps: number;
   poisonUntil: number;
   poisonDps: number;
+  abilityTimer: number;
+  isSplitChild: boolean;
+  lastHealPulseAt: number;
 }
 
 export interface Projectile {
@@ -153,6 +156,18 @@ export type GamePhase =
   | "wave-clear"
   | "crystal-destroyed"
   | "victory";
+
+export type GameEvent =
+  | { type: "shoot"; towerId: TowerId }
+  | { type: "explosion" }
+  | { type: "kill"; isElite: boolean; isBoss: boolean }
+  | { type: "crystalHit" }
+  | { type: "waveStart"; isBoss: boolean }
+  | { type: "waveClear" }
+  | { type: "relic"; rarity: RelicRarity }
+  | { type: "gold" }
+  | { type: "bossSpawn" }
+  | { type: "gameOver" };
 
 export interface RunSnapshot {
   phase: GamePhase;

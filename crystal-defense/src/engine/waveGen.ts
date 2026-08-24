@@ -20,6 +20,8 @@ function pickKind(wave: number): EnemyKind {
   const weights: [EnemyKind, number][] = [["grunt", 5]];
   if (wave >= 2) weights.push(["runner", 4]);
   if (wave >= 3) weights.push(["brute", 3]);
+  if (wave >= 4) weights.push(["healer", 2]);
+  if (wave >= 6) weights.push(["splitter", 3]);
   const total = weights.reduce((s, [, w]) => s + w, 0);
   let r = Math.random() * total;
   for (const [kind, w] of weights) {
