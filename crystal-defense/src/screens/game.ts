@@ -22,6 +22,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
         <span id="hp-label" style="font-size:.72rem;color:var(--muted);white-space:nowrap;">100/100</span>
       </div>
       <div class="hud-badge">💰 <span id="gold-label">0</span></div>
+      <button class="pause-btn" id="speed-btn" aria-label="Скорость игры">1x</button>
       <button class="pause-btn" id="pause-btn" aria-label="Пауза">⏸</button>
     </div>
     <div class="toast" id="toast"></div>
@@ -61,6 +62,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   const waveBtn = root.querySelector<HTMLButtonElement>("#wave-btn")!;
   const openShopBtn = root.querySelector<HTMLButtonElement>("#open-shop")!;
   const pauseBtn = root.querySelector<HTMLButtonElement>("#pause-btn")!;
+  const speedBtn = root.querySelector<HTMLButtonElement>("#speed-btn")!;
   const pauseOverlay = root.querySelector<HTMLDivElement>("#pause-overlay")!;
   const resumeBtn = root.querySelector<HTMLButtonElement>("#resume-btn")!;
   const quitBtn = root.querySelector<HTMLButtonElement>("#quit-btn")!;
@@ -70,6 +72,8 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   let cellSize = 32;
   let pendingTowerId: TowerId | null = null;
   let paused = false;
+  const SPEED_STEPS = [1, 2, 3];
+  let speedIndex = 0;
   let lastToastText: string | null = null;
   let toastHideTimer: number | undefined;
   let lastTowerPanelSignature: string | null = null;
@@ -285,6 +289,11 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   resumeBtn.addEventListener("click", () => setPaused(false));
   quitBtn.addEventListener("click", () => goto("menu"));
 
+  speedBtn.addEventListener("click", () => {
+    speedIndex = (speedIndex + 1) % SPEED_STEPS.length;
+    speedBtn.textContent = `${SPEED_STEPS[speedIndex]}x`;
+  });
+
   openShopBtn.addEventListener("click", () => openShopModal());
 
   function openShopModal() {
@@ -341,7 +350,10 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
     }
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
-    if (!paused) engine.tick(dt);
+    if (!paused) {
+      const steps = SPEED_STEPS[speedIndex];
+      for (let i = 0; i < steps; i++) engine.tick(dt);
+    }
     engine.render(ctx, cellSize);
     requestAnimationFrame(loop);
   }

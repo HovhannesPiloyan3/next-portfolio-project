@@ -81,6 +81,7 @@ export class GameEngine {
   bossesDefeated = 0;
   itemsFound = 0;
   brittleIceActive = false;
+  shopPurchaseCounts: Record<string, number> = {};
   lastMessage: string | null = null;
   private messageTimer = 0;
   private dirty = true;
@@ -275,13 +276,14 @@ export class GameEngine {
     }
     const item = SHOP_ITEM_IDS.find((s) => s.id === id);
     if (!item) return false;
-    const timesBought = this.relics.filter((r) => r === id).length;
+    const timesBought = this.shopPurchaseCounts[id] ?? 0;
     const cost = Math.round(item.cost * Math.pow(1.6, timesBought));
     if (this.gold < cost) {
       this.setMessage("Недостаточно золота");
       return false;
     }
     this.gold -= cost;
+    this.shopPurchaseCounts[id] = timesBought + 1;
     this.relics.push(id);
     this.modifiers = computeRunModifiers(this.relics);
     this.setMessage(`Куплено: ${item.name}`);
@@ -294,7 +296,7 @@ export class GameEngine {
     if (id === "icewave") return 45;
     const item = SHOP_ITEM_IDS.find((s) => s.id === id);
     if (!item) return 0;
-    const timesBought = this.relics.filter((r) => r === id).length;
+    const timesBought = this.shopPurchaseCounts[id] ?? 0;
     return Math.round(item.cost * Math.pow(1.6, timesBought));
   }
 
