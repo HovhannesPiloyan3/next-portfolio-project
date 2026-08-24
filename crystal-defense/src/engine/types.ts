@@ -25,6 +25,8 @@ export interface TowerInstance {
   row: number;
   runLevel: number;
   cooldown: number;
+  tier1Choice?: string;
+  tier2Choice?: string;
 }
 
 export type EnemyKind = "grunt" | "runner" | "brute";
@@ -66,6 +68,11 @@ export interface EnemyInstance {
   pathIndex: number;
   slowUntil: number;
   slowFactor: number;
+  stunUntil: number;
+  burnUntil: number;
+  burnDps: number;
+  poisonUntil: number;
+  poisonDps: number;
 }
 
 export interface Projectile {
@@ -79,6 +86,17 @@ export interface Projectile {
   slowDuration?: number;
   color: string;
   crit: boolean;
+  burnDps?: number;
+  burnDuration?: number;
+  poisonDps?: number;
+  poisonDuration?: number;
+  freezeChance?: number;
+  freezeDuration?: number;
+  splashSlowFactor?: number;
+  splashSlowDuration?: number;
+  executeThreshold?: number;
+  executeBonus?: number;
+  antiEliteBonus?: number;
 }
 
 export interface ChestDrop {

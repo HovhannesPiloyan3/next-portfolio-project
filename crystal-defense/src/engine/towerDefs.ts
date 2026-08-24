@@ -56,19 +56,23 @@ export const TOWER_DEFS: Record<TowerId, TowerDef> = {
 
 export const TOWER_ORDER: TowerId[] = ["arrow", "cannon", "frost", "sniper"];
 
-export const MAX_RUN_LEVEL = 5;
+export const MAX_RUN_LEVEL = 10;
 
 export function runUpgradeCost(defId: TowerId, runLevel: number): number {
   const base = TOWER_DEFS[defId].cost;
-  return Math.round(base * 0.55 * runLevel);
+  return Math.round(base * 0.5 * runLevel);
 }
 
 export function runLevelMultiplier(runLevel: number) {
-  return 1 + (runLevel - 1) * 0.28;
+  return 1 + (runLevel - 1) * 0.18;
 }
 
 export function runLevelRangeMultiplier(runLevel: number) {
-  return 1 + (runLevel - 1) * 0.12;
+  return 1 + (runLevel - 1) * 0.05;
+}
+
+export function runLevelFireRateMultiplier(runLevel: number) {
+  return 1 + (runLevel - 1) * 0.05;
 }
 
 export function sellRefund(defId: TowerId, runLevel: number): number {

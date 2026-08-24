@@ -354,6 +354,61 @@ button {
   max-height: 100%;
 }
 
+.choice-prompt {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+  text-align: center;
+}
+
+.choice-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choice-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  text-align: left;
+  color: var(--text);
+}
+
+.choice-card:active {
+  border-color: var(--accent);
+  background: rgba(96, 165, 250, 0.14);
+}
+
+.choice-card:disabled {
+  opacity: 0.4;
+}
+
+.choice-icon {
+  font-size: 1.15rem;
+  flex: none;
+  width: 28px;
+  text-align: center;
+}
+
+.choice-name {
+  font-weight: 700;
+  font-size: 0.78rem;
+  flex: 1;
+}
+
+.choice-desc {
+  font-size: 0.7rem;
+  color: var(--muted);
+  flex-basis: 100%;
+  padding-left: 36px;
+}
+
 .tower-panel {
   position: absolute;
   left: 50%;

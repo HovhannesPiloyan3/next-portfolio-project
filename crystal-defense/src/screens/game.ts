@@ -1,6 +1,7 @@
 import { GameEngine } from "../engine/GameEngine";
 import { GRID_COLS, GRID_ROWS } from "../engine/grid";
 import { TOWER_DEFS, TOWER_ORDER, runUpgradeCost, sellRefund, MAX_RUN_LEVEL } from "../engine/towerDefs";
+import { findChoice, getChoices } from "../engine/towerUpgradeTree";
 import { relicById } from "../engine/relics";
 import { MetaSave, RelicDef, RunSnapshot, TowerId } from "../engine/types";
 import type { Screen } from "../main";
@@ -71,6 +72,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   let paused = false;
   let lastToastText: string | null = null;
   let toastHideTimer: number | undefined;
+  let lastTowerPanelSignature: string | null = null;
 
   const towerButtons = new Map<TowerId, HTMLButtonElement>();
   for (const id of TOWER_ORDER) {
@@ -165,28 +167,66 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
     const tower = engine.towers.find((t) => t.uid === uid);
     if (!tower) {
       towerPanel.classList.add("hidden");
+      lastTowerPanelSignature = null;
       return;
     }
+    const signature = `${uid}|${tower.runLevel}|${tower.tier1Choice ?? ""}|${tower.tier2Choice ?? ""}|${engine.gold}`;
+    if (signature === lastTowerPanelSignature) return;
+    lastTowerPanelSignature = signature;
     const def = TOWER_DEFS[tower.defId];
     const maxed = tower.runLevel >= MAX_RUN_LEVEL;
-    const upgradeCost = runUpgradeCost(tower.defId, tower.runLevel + 1);
+    const nextLevel = tower.runLevel + 1;
+    const upgradeCost = runUpgradeCost(tower.defId, nextLevel);
     const refund = sellRefund(tower.defId, tower.runLevel);
+    const choices = maxed ? null : getChoices(tower.defId, nextLevel);
+    const activeBadges = [tower.tier1Choice, tower.tier2Choice]
+      .filter((id): id is string => !!id)
+      .map((id) => findChoice(tower.defId, id))
+      .filter((c): c is NonNullable<typeof c> => !!c);
+
     towerPanel.classList.remove("hidden");
     towerPanel.innerHTML = `
       <div class="row">
-        <span class="name">${def.icon} ${def.name} · ур.${tower.runLevel}</span>
+        <span class="name">${def.icon} ${def.name} · ур.${tower.runLevel}${
+          activeBadges.length ? " " + activeBadges.map((c) => c.icon).join(" ") : ""
+        }</span>
         <button class="mini-btn sell" style="flex:none;padding:6px 8px;" id="tp-close">✕</button>
       </div>
-      <div class="row actions">
-        <button class="mini-btn upgrade" id="tp-upgrade" ${maxed || engine.gold < upgradeCost ? "disabled" : ""}>
-          ${maxed ? "Макс. уровень" : `⬆ Улучшить (${upgradeCost}💰)`}
-        </button>
+      ${
+        choices
+          ? `
+        <div class="choice-prompt">✨ Выберите специализацию (${upgradeCost}💰)</div>
+        <div class="choice-grid" id="tp-choices">
+          ${choices
+            .map(
+              (c) => `
+            <button class="choice-card" data-choice="${c.id}" ${engine.gold < upgradeCost ? "disabled" : ""}>
+              <span class="choice-icon">${c.icon}</span>
+              <span class="choice-name">${c.name}</span>
+              <span class="choice-desc">${c.description}</span>
+            </button>
+          `
+            )
+            .join("")}
+        </div>
         <button class="mini-btn sell" id="tp-sell">💀 Продать (${refund}💰)</button>
-      </div>
+      `
+          : `
+        <div class="row actions">
+          <button class="mini-btn upgrade" id="tp-upgrade" ${maxed || engine.gold < upgradeCost ? "disabled" : ""}>
+            ${maxed ? "Макс. уровень" : `⬆ Улучшить (${upgradeCost}💰)`}
+          </button>
+          <button class="mini-btn sell" id="tp-sell">💀 Продать (${refund}💰)</button>
+        </div>
+      `
+      }
     `;
     towerPanel.querySelector("#tp-upgrade")?.addEventListener("click", () => engine.upgradeTower(uid));
     towerPanel.querySelector("#tp-sell")?.addEventListener("click", () => engine.sellTower(uid));
     towerPanel.querySelector("#tp-close")?.addEventListener("click", () => engine.selectTower(null));
+    towerPanel.querySelectorAll<HTMLButtonElement>(".choice-card").forEach((btn) => {
+      btn.addEventListener("click", () => engine.upgradeTower(uid, btn.dataset.choice));
+    });
   }
 
   function updateHud(snap: RunSnapshot) {
@@ -213,6 +253,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
       renderTowerPanel(snap.selectedTowerUid);
     } else {
       towerPanel.classList.add("hidden");
+      lastTowerPanelSignature = null;
     }
   }
 

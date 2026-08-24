@@ -3,6 +3,7 @@ import {
   MAX_RUN_LEVEL,
   TOWER_DEFS,
   TOWER_ORDER,
+  runLevelFireRateMultiplier,
   runLevelMultiplier,
   runLevelRangeMultiplier,
   runUpgradeCost,
@@ -12,6 +13,7 @@ import { ENEMY_DEFS, bossForWave } from "./enemyDefs";
 import { computeRunModifiers, rollRelic, relicById, RunModifiers } from "./relics";
 import { metaEffect } from "./metaUpgrades";
 import { generateWave, SpawnEntry, WavePlan } from "./waveGen";
+import { TIER1_LEVEL, TIER2_LEVEL, computeUpgradeEffects, findChoice, getChoices } from "./towerUpgradeTree";
 import {
   Cell,
   ChestDrop,
@@ -78,6 +80,7 @@ export class GameEngine {
 
   bossesDefeated = 0;
   itemsFound = 0;
+  brittleIceActive = false;
   lastMessage: string | null = null;
   private messageTimer = 0;
   private dirty = true;
@@ -159,6 +162,7 @@ export class GameEngine {
     this.blocked = testBlocked;
     this.towers.push({ uid: nextUid(), defId, col, row, runLevel: 1, cooldown: 0 });
     this.applyNewPath(newPath);
+    this.recomputeBrittleIce();
     this.dirty = true;
     this.emit();
     return true;
@@ -180,23 +184,38 @@ export class GameEngine {
     }
   }
 
-  upgradeTower(uid: number): boolean {
+  upgradeTower(uid: number, choiceId?: string): boolean {
     const tower = this.towers.find((t) => t.uid === uid);
     if (!tower) return false;
     if (tower.runLevel >= MAX_RUN_LEVEL) {
       this.setMessage("Максимальный уровень");
       return false;
     }
-    const cost = runUpgradeCost(tower.defId, tower.runLevel + 1);
+    const nextLevel = tower.runLevel + 1;
+    const choices = getChoices(tower.defId, nextLevel);
+    if (choices && !choices.some((c) => c.id === choiceId)) {
+      this.setMessage("Выберите специализацию башни");
+      return false;
+    }
+    const cost = runUpgradeCost(tower.defId, nextLevel);
     if (this.gold < cost) {
       this.setMessage("Недостаточно золота");
       return false;
     }
     this.gold -= cost;
-    tower.runLevel += 1;
+    tower.runLevel = nextLevel;
+    if (nextLevel === TIER1_LEVEL) tower.tier1Choice = choiceId;
+    if (nextLevel === TIER2_LEVEL) tower.tier2Choice = choiceId;
+    this.recomputeBrittleIce();
     this.dirty = true;
     this.emit();
     return true;
+  }
+
+  private recomputeBrittleIce() {
+    this.brittleIceActive = this.towers.some(
+      (t) => t.defId === "frost" && t.tier1Choice === "brittle"
+    );
   }
 
   sellTower(uid: number): boolean {
@@ -210,6 +229,7 @@ export class GameEngine {
     if (this.selectedTowerUid === uid) this.selectedTowerUid = null;
     const newPath = findFullPath((c, r) => this.blocked.has(`${c},${r}`));
     if (newPath) this.applyNewPath(newPath);
+    this.recomputeBrittleIce();
     this.dirty = true;
     this.emit();
     return true;
@@ -317,6 +337,11 @@ export class GameEngine {
         pathIndex: 0,
         slowUntil: 0,
         slowFactor: 0,
+        stunUntil: 0,
+        burnUntil: 0,
+        burnDps: 0,
+        poisonUntil: 0,
+        poisonDps: 0,
       };
       this.enemies.push(enemy);
       this.bossPending = false;
@@ -341,6 +366,11 @@ export class GameEngine {
       pathIndex: 0,
       slowUntil: 0,
       slowFactor: 0,
+      stunUntil: 0,
+      burnUntil: 0,
+      burnDps: 0,
+      poisonUntil: 0,
+      poisonDps: 0,
     };
     this.enemies.push(enemy);
   }
@@ -349,69 +379,118 @@ export class GameEngine {
 
   private effectiveTowerStats(tower: TowerInstance) {
     const def = TOWER_DEFS[tower.defId];
+    const fx = computeUpgradeEffects(tower);
     const lvlMult = runLevelMultiplier(tower.runLevel);
     const lvlRangeMult = runLevelRangeMultiplier(tower.runLevel);
+    const lvlFireRateMult = runLevelFireRateMultiplier(tower.runLevel);
     let metaDmgBonus = 0;
     if (tower.defId === "arrow") metaDmgBonus = metaEffect(this.meta, "arrowDamage");
     if (tower.defId === "sniper") metaDmgBonus = metaEffect(this.meta, "sniperDamage");
     const metaFireRate = metaEffect(this.meta, "globalFireRate");
 
-    const damage = def.baseDamage * lvlMult * this.modifiers.damageMult * (1 + metaDmgBonus);
+    const damage = def.baseDamage * lvlMult * this.modifiers.damageMult * (1 + metaDmgBonus) * fx.damageMult;
     const fireRate =
-      def.baseFireRate * (1 + (tower.runLevel - 1) * 0.08) * this.modifiers.fireRateMult * (1 + metaFireRate);
-    const range = def.baseRange * lvlRangeMult * this.modifiers.rangeMult;
+      def.baseFireRate * lvlFireRateMult * this.modifiers.fireRateMult * (1 + metaFireRate) * fx.fireRateMult;
+    const range = def.baseRange * lvlRangeMult * this.modifiers.rangeMult * fx.rangeMult;
     let splashRadius: number | undefined;
     if (def.splashRadius) {
-      splashRadius = def.splashRadius * this.modifiers.splashMult * (1 + metaEffect(this.meta, "cannonSplash"));
+      splashRadius =
+        def.splashRadius * this.modifiers.splashMult * (1 + metaEffect(this.meta, "cannonSplash")) * fx.splashMult;
     }
     let slowFactor: number | undefined;
     if (def.slowFactor) {
-      slowFactor = Math.min(0.85, def.slowFactor * this.modifiers.slowMult * (1 + metaEffect(this.meta, "frostSlow")));
+      slowFactor = Math.min(
+        0.85,
+        def.slowFactor * this.modifiers.slowMult * (1 + metaEffect(this.meta, "frostSlow")) * fx.slowStrengthMult
+      );
     }
-    return { damage, fireRate, range, splashRadius, slowFactor, slowDuration: def.slowDuration };
+    const slowDuration = def.slowDuration ? def.slowDuration * fx.slowDurationMult : def.slowDuration;
+    return {
+      damage,
+      fireRate,
+      range,
+      splashRadius,
+      slowFactor,
+      slowDuration,
+      critChance: this.modifiers.critChance + fx.critChanceBonus,
+      fx,
+    };
   }
 
-  private findTarget(tower: TowerInstance, range: number): EnemyInstance | null {
+  private findTargets(tower: TowerInstance, range: number, count: number): EnemyInstance[] {
     const cx = tower.col + 0.5;
     const cy = tower.row + 0.5;
-    let best: EnemyInstance | null = null;
-    let bestProgress = -1;
+    const inRange: EnemyInstance[] = [];
     for (const e of this.enemies) {
       const dist = Math.hypot(e.pos.col - cx, e.pos.row - cy);
-      if (dist > range) continue;
-      if (e.pathIndex > bestProgress) {
-        bestProgress = e.pathIndex;
-        best = e;
+      if (dist <= range) inRange.push(e);
+    }
+    inRange.sort((a, b) => b.pathIndex - a.pathIndex);
+    return inRange.slice(0, count);
+  }
+
+  private applyAuras(dt: number) {
+    for (const tower of this.towers) {
+      const fx = computeUpgradeEffects(tower);
+      if (fx.auraSlowFactor <= 0) continue;
+      const stats = this.effectiveTowerStats(tower);
+      const cx = tower.col + 0.5;
+      const cy = tower.row + 0.5;
+      for (const e of this.enemies) {
+        const dist = Math.hypot(e.pos.col - cx, e.pos.row - cy);
+        if (dist > stats.range) continue;
+        e.slowUntil = Math.max(e.slowUntil, this.time + 0.4);
+        e.slowFactor = Math.max(e.slowFactor, fx.auraSlowFactor);
       }
     }
-    return best;
   }
 
   private tickTowers(dt: number) {
+    this.applyAuras(dt);
     for (const tower of this.towers) {
       tower.cooldown -= dt;
       if (tower.cooldown > 0) continue;
       const stats = this.effectiveTowerStats(tower);
-      const target = this.findTarget(tower, stats.range);
-      if (!target) continue;
+      const targets = this.findTargets(tower, stats.range, stats.fx.multishotTargets);
+      if (targets.length === 0) continue;
       tower.cooldown = 1 / Math.max(0.05, stats.fireRate);
-      const crit = Math.random() < this.modifiers.critChance;
-      this.projectiles.push({
-        uid: nextUid(),
-        pos: { col: tower.col + 0.5, row: tower.row + 0.5 },
-        targetUid: target.uid,
-        damage: stats.damage * (crit ? 2 : 1),
-        speed: TOWER_DEFS[tower.defId].projectileSpeed,
-        splashRadius: stats.splashRadius,
-        slowFactor: stats.slowFactor,
-        slowDuration: stats.slowDuration,
-        color: TOWER_DEFS[tower.defId].color,
-        crit,
+      const def = TOWER_DEFS[tower.defId];
+      const onHitSlowFactor = stats.slowFactor ?? (stats.fx.onHitSlowFactor || undefined);
+      const onHitSlowDuration = stats.slowFactor ? stats.slowDuration : stats.fx.onHitSlowDuration;
+      targets.forEach((target, i) => {
+        const falloff = i === 0 ? 1 : stats.fx.multishotFalloff;
+        const crit = Math.random() < stats.critChance;
+        this.projectiles.push({
+          uid: nextUid(),
+          pos: { col: tower.col + 0.5, row: tower.row + 0.5 },
+          targetUid: target.uid,
+          damage: stats.damage * falloff * (crit ? 2 : 1),
+          speed: def.projectileSpeed,
+          splashRadius: stats.splashRadius,
+          slowFactor: onHitSlowFactor,
+          slowDuration: onHitSlowDuration,
+          color: def.color,
+          crit,
+          burnDps: stats.fx.burnDps || undefined,
+          burnDuration: stats.fx.burnDuration || undefined,
+          poisonDps: stats.fx.poisonDps || undefined,
+          poisonDuration: stats.fx.poisonDuration || undefined,
+          freezeChance: stats.fx.freezeChance || undefined,
+          freezeDuration: stats.fx.freezeDuration || undefined,
+          splashSlowFactor: stats.fx.splashSlowFactor || undefined,
+          splashSlowDuration: stats.fx.splashSlowDuration || undefined,
+          executeThreshold: stats.fx.executeThreshold || undefined,
+          executeBonus: stats.fx.executeBonus || undefined,
+          antiEliteBonus: stats.fx.antiEliteBonus || undefined,
+        });
       });
     }
   }
 
   private dealDamage(enemy: EnemyInstance, amount: number) {
+    if (this.brittleIceActive && (this.time < enemy.slowUntil || this.time < enemy.stunUntil)) {
+      amount *= 1.25;
+    }
     enemy.hp -= amount;
     if (enemy.hp <= 0) this.killEnemy(enemy);
   }
@@ -463,6 +542,35 @@ export class GameEngine {
     }
   }
 
+  private applyOnHitEffects(target: EnemyInstance, p: Projectile) {
+    if (p.burnDps) {
+      target.burnUntil = Math.max(target.burnUntil, this.time + (p.burnDuration ?? 3));
+      target.burnDps = Math.max(target.burnDps, p.burnDps);
+    }
+    if (p.poisonDps) {
+      target.poisonUntil = Math.max(target.poisonUntil, this.time + (p.poisonDuration ?? 6));
+      target.poisonDps = Math.max(target.poisonDps, p.poisonDps);
+    }
+    if (p.freezeChance && Math.random() < p.freezeChance) {
+      target.stunUntil = Math.max(target.stunUntil, this.time + (p.freezeDuration ?? 1));
+    }
+    if (p.slowFactor) {
+      target.slowUntil = Math.max(target.slowUntil, this.time + (p.slowDuration ?? 1.5));
+      target.slowFactor = Math.max(target.slowFactor, p.slowFactor);
+    }
+  }
+
+  private hitDamage(target: EnemyInstance, p: Projectile): number {
+    let dmg = p.damage;
+    if (p.executeThreshold && target.hp / target.maxHp < p.executeThreshold) {
+      dmg *= 1 + (p.executeBonus ?? 0);
+    }
+    if (p.antiEliteBonus && (target.isElite || target.isBoss)) {
+      dmg *= 1 + p.antiEliteBonus;
+    }
+    return dmg;
+  }
+
   private tickProjectiles(dt: number) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
@@ -476,16 +584,19 @@ export class GameEngine {
       const dist = Math.hypot(dx, dy);
       const step = p.speed * dt;
       if (dist <= step || dist < 0.12) {
-        this.dealDamage(target, p.damage);
-        if (target.hp > 0 && p.slowFactor) {
-          target.slowUntil = this.time + (p.slowDuration ?? 1.5);
-          target.slowFactor = Math.max(target.slowFactor, p.slowFactor);
-        }
+        this.dealDamage(target, this.hitDamage(target, p));
+        if (target.hp > 0) this.applyOnHitEffects(target, p);
         if (p.splashRadius) {
           for (const e of this.enemies) {
             if (e.uid === target.uid) continue;
             const d = Math.hypot(e.pos.col - target.pos.col, e.pos.row - target.pos.row);
-            if (d <= p.splashRadius) this.dealDamage(e, p.damage * 0.6);
+            if (d <= p.splashRadius) {
+              this.dealDamage(e, this.hitDamage(e, p) * 0.6);
+              if (e.hp > 0 && p.splashSlowFactor) {
+                e.slowUntil = Math.max(e.slowUntil, this.time + (p.splashSlowDuration ?? 1.5));
+                e.slowFactor = Math.max(e.slowFactor, p.splashSlowFactor);
+              }
+            }
           }
         }
         this.projectiles.splice(i, 1);
@@ -495,10 +606,18 @@ export class GameEngine {
     }
   }
 
+  private tickStatusEffects(dt: number) {
+    for (const e of [...this.enemies]) {
+      if (this.time < e.burnUntil) this.dealDamage(e, e.burnDps * dt);
+      if (e.hp > 0 && this.time < e.poisonUntil) this.dealDamage(e, e.poisonDps * dt);
+    }
+  }
+
   private tickEnemies(dt: number) {
     for (const e of [...this.enemies]) {
-      const slowed = this.time < e.slowUntil;
-      const speed = slowed ? e.baseSpeed * (1 - e.slowFactor) : e.baseSpeed;
+      const stunned = this.time < e.stunUntil;
+      const slowed = !stunned && this.time < e.slowUntil;
+      const speed = stunned ? 0 : slowed ? e.baseSpeed * (1 - e.slowFactor) : e.baseSpeed;
       let remaining = speed * dt;
       let guard = 0;
       while (remaining > 0 && guard < 8) {
@@ -579,6 +698,7 @@ export class GameEngine {
     this.tickSpawning(dt);
     this.tickTowers(dt);
     this.tickProjectiles(dt);
+    this.tickStatusEffects(dt);
     this.tickEnemies(dt);
     this.tickChests();
     this.emit();
@@ -668,6 +788,21 @@ export class GameEngine {
         ctx.fillText(`Lv${tower.runLevel}`, cx, tower.row * cellSize + cellSize - 6);
         ctx.font = `${cellSize * 0.55}px sans-serif`;
       }
+
+      const badgeIds = [tower.tier1Choice, tower.tier2Choice].filter(Boolean) as string[];
+      if (badgeIds.length > 0) {
+        ctx.font = `${cellSize * 0.3}px sans-serif`;
+        badgeIds.forEach((choiceId, i) => {
+          const choice = findChoice(tower.defId, choiceId);
+          if (!choice) return;
+          ctx.fillText(
+            choice.icon.slice(0, 2),
+            tower.col * cellSize + cellSize - 9 - i * cellSize * 0.32,
+            tower.row * cellSize + 9
+          );
+        });
+        ctx.font = `${cellSize * 0.55}px sans-serif`;
+      }
     }
 
     for (const chest of this.chests) {
@@ -708,9 +843,16 @@ export class GameEngine {
       ctx.fillStyle = hpRatio > 0.4 ? "#4ade80" : "#f87171";
       ctx.fillRect(cx - barW / 2, cy - radius - 8, barW * hpRatio, 4);
 
-      if (this.time < e.slowUntil) {
-        ctx.font = `${cellSize * 0.28}px sans-serif`;
-        ctx.fillText("❄️", cx + radius * 0.9, cy - radius * 0.9);
+      const statusIcons: string[] = [];
+      if (this.time < e.stunUntil) statusIcons.push("💫");
+      else if (this.time < e.slowUntil) statusIcons.push("❄️");
+      if (this.time < e.burnUntil) statusIcons.push("🔥");
+      if (this.time < e.poisonUntil) statusIcons.push("☠️");
+      if (statusIcons.length > 0) {
+        ctx.font = `${cellSize * 0.26}px sans-serif`;
+        statusIcons.forEach((icon, i) => {
+          ctx.fillText(icon, cx + radius * 0.9 + i * cellSize * 0.24, cy - radius * 0.9);
+        });
         ctx.font = `${radius * 1.3}px sans-serif`;
       }
     }
