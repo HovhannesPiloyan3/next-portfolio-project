@@ -79,6 +79,10 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   let lastTowerPanelSignature: string | null = null;
 
   const towerButtons = new Map<TowerId, HTMLButtonElement>();
+  function clearPendingTower() {
+    pendingTowerId = null;
+    for (const b of towerButtons.values()) b.classList.remove("selected");
+  }
   for (const id of TOWER_ORDER) {
     const def = TOWER_DEFS[id];
     const btn = document.createElement("button");
@@ -272,12 +276,17 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
     const row = Math.floor((py / rect.height) * GRID_ROWS);
     if (col < 0 || row < 0 || col >= GRID_COLS || row >= GRID_ROWS) return;
 
+    const tower = engine.towers.find((t) => t.col === col && t.row === row);
+    if (tower) {
+      if (pendingTowerId) clearPendingTower();
+      engine.selectTower(tower.uid);
+      return;
+    }
     if (pendingTowerId) {
       engine.placeTower(col, row, pendingTowerId);
       return;
     }
-    const tower = engine.towers.find((t) => t.col === col && t.row === row);
-    engine.selectTower(tower ? tower.uid : null);
+    engine.selectTower(null);
   });
 
   function setPaused(v: boolean) {
