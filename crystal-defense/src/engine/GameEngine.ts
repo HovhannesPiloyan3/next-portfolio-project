@@ -1,4 +1,4 @@
-import { CRYSTAL, GRID_COLS, GRID_ROWS, SPAWN, findPath } from "./grid";
+import { CHECKPOINT_1, CHECKPOINT_2, CRYSTAL, GRID_COLS, GRID_ROWS, SPAWN, findFullPath } from "./grid";
 import {
   MAX_RUN_LEVEL,
   TOWER_DEFS,
@@ -88,7 +88,7 @@ export class GameEngine {
     this.gold = STARTING_GOLD_BASE + metaEffect(meta, "startingGold");
     this.crystalMaxHp = CRYSTAL_BASE_HP + metaEffect(meta, "crystalHp");
     this.crystalHp = this.crystalMaxHp;
-    this.path = findPath((c, r) => this.blocked.has(`${c},${r}`), SPAWN, CRYSTAL)!;
+    this.path = findFullPath((c, r) => this.blocked.has(`${c},${r}`))!;
     this.phase = "building";
     this.emit();
   }
@@ -130,6 +130,8 @@ export class GameEngine {
     if (col < 0 || row < 0 || col >= GRID_COLS || row >= GRID_ROWS) return false;
     if (col === SPAWN.col && row === SPAWN.row) return false;
     if (col === CRYSTAL.col && row === CRYSTAL.row) return false;
+    if (col === CHECKPOINT_1.col && row === CHECKPOINT_1.row) return false;
+    if (col === CHECKPOINT_2.col && row === CHECKPOINT_2.row) return false;
     if (this.blocked.has(this.key(col, row))) return false;
     const nearEnemy = this.enemies.some(
       (e) => Math.hypot(e.pos.col - (col + 0.5), e.pos.row - (row + 0.5)) < 0.55
@@ -148,7 +150,7 @@ export class GameEngine {
     const k = this.key(col, row);
     const testBlocked = new Set(this.blocked);
     testBlocked.add(k);
-    const newPath = findPath((c, r) => testBlocked.has(`${c},${r}`), SPAWN, CRYSTAL);
+    const newPath = findFullPath((c, r) => testBlocked.has(`${c},${r}`));
     if (!newPath) {
       this.setMessage("Нет пути для врагов!");
       return false;
@@ -206,7 +208,7 @@ export class GameEngine {
     this.towers.splice(idx, 1);
     this.gold += refund;
     if (this.selectedTowerUid === uid) this.selectedTowerUid = null;
-    const newPath = findPath((c, r) => this.blocked.has(`${c},${r}`), SPAWN, CRYSTAL);
+    const newPath = findFullPath((c, r) => this.blocked.has(`${c},${r}`));
     if (newPath) this.applyNewPath(newPath);
     this.dirty = true;
     this.emit();
@@ -618,6 +620,12 @@ export class GameEngine {
     ctx.fillStyle = "rgba(74,222,128,0.25)";
     ctx.fillRect(SPAWN.col * cellSize, SPAWN.row * cellSize, cellSize, cellSize);
     ctx.fillText("🚪", (SPAWN.col + 0.5) * cellSize, (SPAWN.row + 0.5) * cellSize);
+
+    ctx.fillStyle = "rgba(251,191,36,0.22)";
+    for (const cp of [CHECKPOINT_1, CHECKPOINT_2]) {
+      ctx.fillRect(cp.col * cellSize, cp.row * cellSize, cellSize, cellSize);
+      ctx.fillText("🚩", (cp.col + 0.5) * cellSize, (cp.row + 0.5) * cellSize);
+    }
 
     const pulse = 0.85 + Math.sin(this.time * 3) * 0.15;
     ctx.save();

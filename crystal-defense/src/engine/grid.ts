@@ -5,6 +5,13 @@ export const GRID_ROWS = 12;
 export const SPAWN: Cell = { col: 1, row: 0 };
 export const CRYSTAL: Cell = { col: 6, row: GRID_ROWS - 1 };
 
+// Врагов сначала гонят через обе контрольные точки у краёв карты,
+// и только потом они идут к кристаллу — удлиняет и усложняет маршрут.
+export const CHECKPOINT_1: Cell = { col: 0, row: 5 };
+export const CHECKPOINT_2: Cell = { col: GRID_COLS - 1, row: 8 };
+
+export const ROUTE_WAYPOINTS: Cell[] = [SPAWN, CHECKPOINT_1, CHECKPOINT_2, CRYSTAL];
+
 const key = (c: number, r: number) => `${c},${r}`;
 
 export function findPath(
@@ -55,4 +62,18 @@ export function findPath(
 
 export function cellsEqual(a: Cell, b: Cell) {
   return a.col === b.col && a.row === b.row;
+}
+
+export function findFullPath(
+  isBlocked: (col: number, row: number) => boolean,
+  cols = GRID_COLS,
+  rows = GRID_ROWS
+): Cell[] | null {
+  let full: Cell[] = [ROUTE_WAYPOINTS[0]];
+  for (let i = 0; i < ROUTE_WAYPOINTS.length - 1; i++) {
+    const leg = findPath(isBlocked, ROUTE_WAYPOINTS[i], ROUTE_WAYPOINTS[i + 1], cols, rows);
+    if (!leg) return null;
+    full = full.concat(leg.slice(1));
+  }
+  return full;
 }

@@ -31,15 +31,15 @@ function pickKind(wave: number): EnemyKind {
 
 export function generateWave(wave: number): WavePlan {
   const isBossWave = wave % 5 === 0;
-  const hpScale = 1 + (wave - 1) * 0.13;
-  const speedScale = 1 + Math.min((wave - 1) * 0.015, 0.35);
-  const dmgScale = 1 + (wave - 1) * 0.08;
+  const hpScale = 1 + (wave - 1) * 0.17;
+  const speedScale = 1 + Math.min((wave - 1) * 0.02, 0.45);
+  const dmgScale = 1 + (wave - 1) * 0.11;
   const goldScale = 1 + (wave - 1) * 0.05;
-  const eliteChance = Math.min(0.05 + wave * 0.012, 0.32);
+  const eliteChance = Math.min(0.07 + wave * 0.015, 0.38);
 
   const minionCount = isBossWave
-    ? 8 + Math.floor(wave / 5) * 2
-    : 5 + Math.floor(wave * 1.2);
+    ? 9 + Math.floor(wave / 5) * 2
+    : 6 + Math.floor(wave * 1.3);
 
   const entries: SpawnEntry[] = [];
   for (let i = 0; i < minionCount; i++) {
