@@ -314,7 +314,7 @@ export class GameEngine {
         pos: { col: SPAWN.col + 0.5, row: SPAWN.row + 0.5 },
         pathIndex: 0,
         slowUntil: 0,
-        slowFactor: 1,
+        slowFactor: 0,
       };
       this.enemies.push(enemy);
       this.bossPending = false;
@@ -338,7 +338,7 @@ export class GameEngine {
       pos: { col: SPAWN.col + 0.5, row: SPAWN.row + 0.5 },
       pathIndex: 0,
       slowUntil: 0,
-      slowFactor: 1,
+      slowFactor: 0,
     };
     this.enemies.push(enemy);
   }

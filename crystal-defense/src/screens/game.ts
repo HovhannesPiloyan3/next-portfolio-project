@@ -2,7 +2,7 @@ import { GameEngine } from "../engine/GameEngine";
 import { GRID_COLS, GRID_ROWS } from "../engine/grid";
 import { TOWER_DEFS, TOWER_ORDER, runUpgradeCost, sellRefund, MAX_RUN_LEVEL } from "../engine/towerDefs";
 import { relicById } from "../engine/relics";
-import { MetaSave, RunSnapshot, TowerId } from "../engine/types";
+import { MetaSave, RelicDef, RunSnapshot, TowerId } from "../engine/types";
 import type { Screen } from "../main";
 
 interface GameCallbacks {
@@ -133,8 +133,22 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
     toastHideTimer = window.setTimeout(() => toast.classList.remove("show"), 2600);
   }
 
+  function showRelicPopup(relic: RelicDef) {
+    const overlay = document.createElement("div");
+    overlay.className = "info-popover";
+    overlay.innerHTML = `
+      <div class="info-card">
+        <div class="icon">${relic.icon}</div>
+        <div class="name">${relic.name}</div>
+        <div class="desc">${relic.description}</div>
+      </div>
+    `;
+    overlay.addEventListener("click", () => overlay.remove());
+    wrap.appendChild(overlay);
+  }
+
   function renderRelicTray(relicIds: string[]) {
-    if (relicIds.length === (relicTray.childElementCount)) return;
+    if (relicIds.length === relicTray.childElementCount) return;
     relicTray.innerHTML = "";
     for (const id of relicIds) {
       const relic = relicById(id);
@@ -142,7 +156,7 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
       const chip = document.createElement("div");
       chip.className = "relic-chip";
       chip.textContent = relic.icon;
-      chip.title = `${relic.name} — ${relic.description}`;
+      chip.addEventListener("click", () => showRelicPopup(relic));
       relicTray.appendChild(chip);
     }
   }
@@ -233,8 +247,9 @@ export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: S
   openShopBtn.addEventListener("click", () => openShopModal());
 
   function openShopModal() {
+    if (wrap.querySelector(".shop-backdrop")) return;
     const backdrop = document.createElement("div");
-    backdrop.className = "modal-backdrop";
+    backdrop.className = "modal-backdrop shop-backdrop";
     const sheet = document.createElement("div");
     sheet.className = "modal-sheet";
     backdrop.appendChild(sheet);
