@@ -540,7 +540,12 @@ export class GameEngine {
       const dist = Math.hypot(e.pos.col - cx, e.pos.row - cy);
       if (dist <= range) inRange.push(e);
     }
-    inRange.sort((a, b) => b.pathIndex - a.pathIndex);
+    inRange.sort((a, b) => {
+      const priorityA = a.kind === "healer" ? 1 : 0;
+      const priorityB = b.kind === "healer" ? 1 : 0;
+      if (priorityA !== priorityB) return priorityB - priorityA;
+      return b.pathIndex - a.pathIndex;
+    });
     return inRange.slice(0, count);
   }
 
