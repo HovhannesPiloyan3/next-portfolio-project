@@ -59,6 +59,7 @@ export interface EnemyInstance {
   color: string;
   isElite: boolean;
   isBoss: boolean;
+  isMegaBoss: boolean;
   hp: number;
   maxHp: number;
   baseSpeed: number;
@@ -90,6 +91,7 @@ export interface Projectile {
   damage: number;
   speed: number;
   splashRadius?: number;
+  splashFalloff?: number;
   slowFactor?: number;
   slowDuration?: number;
   color: string;
@@ -112,15 +114,16 @@ export interface ChestDrop {
   col: number;
   row: number;
   spawnedAt: number;
-  rarity: "common" | "rare" | "boss";
+  rarity: "common" | "rare" | "boss" | "unique";
 }
 
-export type RelicRarity = "common" | "rare" | "boss";
+export type RelicRarity = "common" | "rare" | "boss" | "unique";
 
 export interface RelicDef {
   id: string;
   name: string;
   description: string;
+  noDrop?: boolean;
   icon: string;
   rarity: RelicRarity;
 }

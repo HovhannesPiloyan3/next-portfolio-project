@@ -63,6 +63,7 @@ export const RELIC_DEFS: RelicDef[] = [
     description: "+25 максимального HP кристалла (восстанавливает сразу)",
     icon: "❤️‍🔥",
     rarity: "boss",
+    noDrop: true,
   },
   {
     id: "meteor_core",
@@ -70,6 +71,7 @@ export const RELIC_DEFS: RelicDef[] = [
     description: "Наносит урон всем врагам на поле сразу при получении",
     icon: "☄️",
     rarity: "boss",
+    noDrop: true,
   },
   {
     id: "kings_crown",
@@ -80,17 +82,60 @@ export const RELIC_DEFS: RelicDef[] = [
   },
 ];
 
+// Разовые эффекты — продаются только в лавке за золото, из сундуков не выпадают.
+export const ONE_TIME_RELIC_IDS = ["heart_of_mountain", "meteor_core"];
+
+// Уникальные предметы, кардинально меняющие билд конкретной башни.
+// Гарантированно падают с мега-боссов (каждая 10-я волна).
+export const UNIQUE_RELIC_DEFS: RelicDef[] = [
+  {
+    id: "arrow_mastery",
+    name: "Ливень стрел",
+    description: "Арбалеты: +60% урон и стрельба по 2 доп. целям за выстрел",
+    icon: "🏹",
+    rarity: "unique",
+  },
+  {
+    id: "cannon_mastery",
+    name: "Ковровый обстрел",
+    description: "Пушки: +70% радиус взрыва, побочный урон без ослабления",
+    icon: "💣",
+    rarity: "unique",
+  },
+  {
+    id: "frost_mastery",
+    name: "Вечная мерзлота",
+    description: "Мороз: сила замедления до 95%, дальность действия x2",
+    icon: "❄️",
+    rarity: "unique",
+  },
+  {
+    id: "sniper_mastery",
+    name: "Идеальный выстрел",
+    description: "Снайперы: гарантированный крит, добивают цели ниже 50% HP",
+    icon: "🎯",
+    rarity: "unique",
+  },
+];
+
 export function relicById(id: string): RelicDef | undefined {
-  return RELIC_DEFS.find((r) => r.id === id);
+  return RELIC_DEFS.find((r) => r.id === id) ?? UNIQUE_RELIC_DEFS.find((r) => r.id === id);
 }
 
 export function rollRelic(rarity: "common" | "rare" | "boss"): RelicDef {
+  const droppable = RELIC_DEFS.filter((r) => !r.noDrop);
   const pool =
     rarity === "boss"
-      ? RELIC_DEFS.filter((r) => r.rarity === "boss" || r.rarity === "rare")
+      ? droppable.filter((r) => r.rarity === "boss" || r.rarity === "rare")
       : rarity === "rare"
-        ? RELIC_DEFS.filter((r) => r.rarity === "rare" || r.rarity === "common")
-        : RELIC_DEFS.filter((r) => r.rarity === "common");
+        ? droppable.filter((r) => r.rarity === "rare" || r.rarity === "common")
+        : droppable.filter((r) => r.rarity === "common");
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+export function rollUniqueRelic(ownedIds: string[]): RelicDef {
+  const unowned = UNIQUE_RELIC_DEFS.filter((r) => !ownedIds.includes(r.id));
+  const pool = unowned.length > 0 ? unowned : UNIQUE_RELIC_DEFS;
   return pool[Math.floor(Math.random() * pool.length)];
 }
 

@@ -22,7 +22,7 @@ import {
   tierColor,
   tierName,
 } from "./enemyDefs";
-import { computeRunModifiers, rollRelic, relicById, RunModifiers } from "./relics";
+import { computeRunModifiers, rollRelic, rollUniqueRelic, relicById, RunModifiers } from "./relics";
 import { metaEffect } from "./metaUpgrades";
 import { generateWave, SpawnEntry, WavePlan } from "./waveGen";
 import { TIER1_LEVEL, TIER2_LEVEL, computeUpgradeEffects, findChoice, getChoices } from "./towerUpgradeTree";
@@ -51,6 +51,8 @@ const SHOP_ITEM_IDS: { id: string; name: string; icon: string; cost: number }[] 
   { id: "golden_touch", name: "Жадность", icon: "💰", cost: 65 },
   { id: "frozen_core", name: "Хладагент", icon: "🧊", cost: 45 },
   { id: "blast_powder", name: "Порох", icon: "🧨", cost: 50 },
+  { id: "heart_of_mountain", name: "Сердце горы", icon: "❤️‍🔥", cost: 85 },
+  { id: "meteor_core", name: "Осколок метеора", icon: "☄️", cost: 95 },
 ];
 
 export interface EngineCallbacks {
@@ -371,6 +373,7 @@ export class GameEngine {
     this.emitEvent({ type: "gold" });
     this.relics.push(id);
     this.modifiers = computeRunModifiers(this.relics);
+    this.applyOneTimeRelicEffect(id);
     this.setMessage(`Куплено: ${item.name}`);
     this.emit();
     return true;
@@ -408,19 +411,22 @@ export class GameEngine {
     const isBoss = entry.kind === "boss";
     if (isBoss) {
       const bd = bossForWave(this.wave);
+      const isMegaBoss = this.wave % 10 === 0;
+      const megaMult = isMegaBoss ? 2 : 1;
       const enemy: EnemyInstance = {
         uid: nextUid(),
         kind: "brute",
-        name: bd.name,
+        name: isMegaBoss ? `${bd.name} (усиленный)` : bd.name,
         icon: bd.icon,
         color: "#e11d48",
         isElite: false,
         isBoss: true,
-        hp: Math.round(ENEMY_DEFS.brute.baseHp * bd.hpMult * entry.hpScale),
-        maxHp: Math.round(ENEMY_DEFS.brute.baseHp * bd.hpMult * entry.hpScale),
+        isMegaBoss,
+        hp: Math.round(ENEMY_DEFS.brute.baseHp * bd.hpMult * entry.hpScale * megaMult),
+        maxHp: Math.round(ENEMY_DEFS.brute.baseHp * bd.hpMult * entry.hpScale * megaMult),
         baseSpeed: ENEMY_DEFS.brute.baseSpeed * bd.speedMult,
-        damage: Math.round(ENEMY_DEFS.brute.baseDamage * bd.dmgMult * entry.dmgScale),
-        goldReward: Math.round(ENEMY_DEFS.brute.baseGold * bd.goldMult * entry.goldScale),
+        damage: Math.round(ENEMY_DEFS.brute.baseDamage * bd.dmgMult * entry.dmgScale * megaMult),
+        goldReward: Math.round(ENEMY_DEFS.brute.baseGold * bd.goldMult * entry.goldScale * megaMult),
         pos: { col: SPAWN.col + 0.5, row: SPAWN.row + 0.5 },
         pathIndex: 0,
         slowUntil: 0,
@@ -454,6 +460,7 @@ export class GameEngine {
       color: def.color,
       isElite: entry.isElite,
       isBoss: false,
+      isMegaBoss: false,
       hp: Math.round(def.baseHp * entry.hpScale * eliteMult),
       maxHp: Math.round(def.baseHp * entry.hpScale * eliteMult),
       baseSpeed: def.baseSpeed * entry.speedScale,
@@ -515,6 +522,10 @@ export class GameEngine {
     return this.effectiveTowerStats(tower);
   }
 
+  private hasUnique(id: string): boolean {
+    return this.relics.includes(id);
+  }
+
   private effectiveTowerStats(tower: TowerInstance) {
     const def = TOWER_DEFS[tower.defId];
     const fx = computeUpgradeEffects(tower);
@@ -526,10 +537,33 @@ export class GameEngine {
     if (tower.defId === "sniper") metaDmgBonus = metaEffect(this.meta, "sniperDamage");
     const metaFireRate = metaEffect(this.meta, "globalFireRate");
 
-    const damage = def.baseDamage * lvlMult * this.modifiers.damageMult * (1 + metaDmgBonus) * fx.damageMult;
+    let uniqueDamageMult = 1;
+    let uniqueRangeMult = 1;
+    let splashFalloff = 0.6;
+    if (tower.defId === "arrow" && this.hasUnique("arrow_mastery")) {
+      uniqueDamageMult *= 1.6;
+      fx.multishotTargets = Math.max(fx.multishotTargets, 3);
+      fx.multishotFalloff = Math.max(fx.multishotFalloff, 0.7);
+    }
+    if (tower.defId === "cannon" && this.hasUnique("cannon_mastery")) {
+      fx.splashMult *= 1.7;
+      splashFalloff = 1;
+    }
+    if (tower.defId === "frost" && this.hasUnique("frost_mastery")) {
+      fx.slowStrengthMult *= 1.4;
+      uniqueRangeMult *= 2;
+    }
+    if (tower.defId === "sniper" && this.hasUnique("sniper_mastery")) {
+      fx.critChanceBonus = Math.max(fx.critChanceBonus, 1);
+      fx.executeThreshold = Math.max(fx.executeThreshold, 0.5);
+      fx.executeBonus = Math.max(fx.executeBonus, 1);
+    }
+
+    const damage =
+      def.baseDamage * lvlMult * this.modifiers.damageMult * (1 + metaDmgBonus) * fx.damageMult * uniqueDamageMult;
     const fireRate =
       def.baseFireRate * lvlFireRateMult * this.modifiers.fireRateMult * (1 + metaFireRate) * fx.fireRateMult;
-    const range = def.baseRange * lvlRangeMult * this.modifiers.rangeMult * fx.rangeMult;
+    const range = def.baseRange * lvlRangeMult * this.modifiers.rangeMult * fx.rangeMult * uniqueRangeMult;
     let splashRadius: number | undefined;
     if (def.splashRadius) {
       splashRadius =
@@ -538,7 +572,7 @@ export class GameEngine {
     let slowFactor: number | undefined;
     if (def.slowFactor) {
       slowFactor = Math.min(
-        0.85,
+        0.95,
         def.slowFactor * this.modifiers.slowMult * (1 + metaEffect(this.meta, "frostSlow")) * fx.slowStrengthMult
       );
     }
@@ -548,6 +582,7 @@ export class GameEngine {
       fireRate,
       range,
       splashRadius,
+      splashFalloff,
       slowFactor,
       slowDuration,
       critChance: this.modifiers.critChance + fx.critChanceBonus,
@@ -610,6 +645,7 @@ export class GameEngine {
           damage: stats.damage * falloff * (crit ? 2 : 1),
           speed: def.projectileSpeed,
           splashRadius: stats.splashRadius,
+          splashFalloff: stats.splashFalloff,
           slowFactor: onHitSlowFactor,
           slowDuration: onHitSlowDuration,
           color: def.color,
@@ -652,8 +688,8 @@ export class GameEngine {
 
     if (enemy.isBoss) {
       this.bossesDefeated += 1;
-      this.spawnChest(enemy.pos.col, enemy.pos.row, "boss");
-      this.callbacks.onGemsEarned(3);
+      this.spawnChest(enemy.pos.col, enemy.pos.row, enemy.isMegaBoss ? "unique" : "boss");
+      this.callbacks.onGemsEarned(enemy.isMegaBoss ? 8 : 3);
       this.setMessage(`Босс ${enemy.name} повержен!`);
       return;
     }
@@ -681,25 +717,29 @@ export class GameEngine {
     this.chests.push({ uid: nextUid(), col, row, spawnedAt: this.time, rarity });
   }
 
+  private applyOneTimeRelicEffect(id: string) {
+    if (id === "meteor_core") {
+      const burst = 60 + this.wave * 6;
+      for (const e of [...this.enemies]) this.dealDamage(e, burst);
+    }
+    if (id === "heart_of_mountain") {
+      this.crystalMaxHp += 25;
+      this.crystalHp = Math.min(this.crystalMaxHp, this.crystalHp + 25);
+    }
+    if (id === "crystal_ward") {
+      this.crystalShields += 1;
+    }
+  }
+
   private tickChests() {
     for (let i = this.chests.length - 1; i >= 0; i--) {
       const chest = this.chests[i];
       if (this.time - chest.spawnedAt < 0.6) continue;
-      const relic = rollRelic(chest.rarity);
+      const relic = chest.rarity === "unique" ? rollUniqueRelic(this.relics) : rollRelic(chest.rarity);
       this.relics.push(relic.id);
       this.itemsFound += 1;
       this.modifiers = computeRunModifiers(this.relics);
-      if (relic.id === "meteor_core") {
-        const burst = 60 + this.wave * 6;
-        for (const e of [...this.enemies]) this.dealDamage(e, burst);
-      }
-      if (relic.id === "heart_of_mountain") {
-        this.crystalMaxHp += 25;
-        this.crystalHp = Math.min(this.crystalMaxHp, this.crystalHp + 25);
-      }
-      if (relic.id === "crystal_ward") {
-        this.crystalShields += 1;
-      }
+      this.applyOneTimeRelicEffect(relic.id);
       this.setMessage(`${relic.icon} Найдено: ${relic.name}`);
       this.emitEvent({ type: "relic", rarity: chest.rarity });
       this.chests.splice(i, 1);
@@ -756,7 +796,7 @@ export class GameEngine {
             if (e.uid === target.uid) continue;
             const d = Math.hypot(e.pos.col - target.pos.col, e.pos.row - target.pos.row);
             if (d <= p.splashRadius) {
-              this.dealDamage(e, this.hitDamage(e, p) * 0.6);
+              this.dealDamage(e, this.hitDamage(e, p) * (p.splashFalloff ?? 0.6));
               if (e.hp > 0 && p.splashSlowFactor) {
                 e.slowUntil = Math.max(e.slowUntil, this.time + (p.splashSlowDuration ?? 1.5));
                 e.slowFactor = Math.max(e.slowFactor, p.splashSlowFactor);
@@ -993,7 +1033,7 @@ export class GameEngine {
       const bob = Math.sin((this.time - chest.spawnedAt) * 10) * 2;
       ctx.font = `${cellSize * 0.6}px sans-serif`;
       ctx.fillText(
-        chest.rarity === "boss" ? "🎁" : chest.rarity === "rare" ? "🧰" : "📦",
+        chest.rarity === "unique" ? "🏆" : chest.rarity === "boss" ? "🎁" : chest.rarity === "rare" ? "🧰" : "📦",
         chest.col * cellSize,
         chest.row * cellSize + bob
       );
@@ -1002,7 +1042,7 @@ export class GameEngine {
     for (const e of this.enemies) {
       const cx = e.pos.col * cellSize;
       const cy = e.pos.row * cellSize;
-      const radius = (e.isBoss ? 0.42 : e.isElite ? 0.34 : 0.28) * cellSize;
+      const radius = (e.isMegaBoss ? 0.52 : e.isBoss ? 0.42 : e.isElite ? 0.34 : 0.28) * cellSize;
 
       const pulseAge = this.time - e.lastHealPulseAt;
       if (e.hasHealer && pulseAge >= 0 && pulseAge < 0.5) {
@@ -1030,6 +1070,16 @@ export class GameEngine {
         ctx.strokeStyle = e.isBoss ? "#fbbf24" : "#f472b6";
         ctx.lineWidth = 2.5;
         ctx.stroke();
+      }
+      if (e.isMegaBoss) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius + 7, 0, Math.PI * 2);
+        ctx.strokeStyle = "#dc2626";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = `${cellSize * 0.24}px sans-serif`;
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillText("×2", cx, cy - radius - 14);
       }
 
       ctx.beginPath();
