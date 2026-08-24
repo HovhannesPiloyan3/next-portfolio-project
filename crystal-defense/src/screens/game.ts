@@ -1,0 +1,297 @@
+import { GameEngine } from "../engine/GameEngine";
+import { GRID_COLS, GRID_ROWS } from "../engine/grid";
+import { TOWER_DEFS, TOWER_ORDER, runUpgradeCost, sellRefund, MAX_RUN_LEVEL } from "../engine/towerDefs";
+import { relicById } from "../engine/relics";
+import { MetaSave, RunSnapshot, TowerId } from "../engine/types";
+import type { Screen } from "../main";
+
+interface GameCallbacks {
+  onGemsEarned: (n: number) => void;
+  onRunEnded: (result: { wave: number; bossesDefeated: number; itemsFound: number; gemsEarned: number }) => void;
+}
+
+export function renderGame(meta: MetaSave, callbacks: GameCallbacks, goto: (s: Screen) => void): HTMLElement {
+  const root = document.createElement("div");
+  root.className = "game-screen";
+  root.innerHTML = `
+    <div class="hud-top">
+      <div class="hud-badge" id="wave-badge">🌊 <span id="wave-label">0</span></div>
+      <div class="hud-crystal">
+        <div class="hp-bar-track"><div class="hp-bar-fill" id="hp-fill" style="width:100%"></div></div>
+        <span id="hp-label" style="font-size:.72rem;color:var(--muted);white-space:nowrap;">100/100</span>
+      </div>
+      <div class="hud-badge">💰 <span id="gold-label">0</span></div>
+      <button class="pause-btn" id="pause-btn" aria-label="Пауза">⏸</button>
+    </div>
+    <div class="toast" id="toast"></div>
+    <div class="relic-tray" id="relic-tray"></div>
+    <div class="canvas-wrap" id="canvas-wrap">
+      <canvas id="game-canvas"></canvas>
+      <div class="tower-panel hidden" id="tower-panel"></div>
+      <div class="modal-backdrop hidden" id="pause-overlay">
+        <div class="modal-sheet" style="text-align:center;max-width:280px;margin:auto;border-radius:16px;">
+          <h3>⏸ Пауза</h3>
+          <div class="menu-buttons" style="margin-top:10px;">
+            <button class="btn btn-primary" id="resume-btn">▶ Продолжить</button>
+            <button class="btn btn-secondary" id="quit-btn">🚪 Выйти в меню</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="bottom-bar">
+      <div class="bottom-bar-row">
+        <div class="tower-shop" id="tower-shop"></div>
+        <button class="shop-btn" id="open-shop" title="Лавка">🛒</button>
+      </div>
+      <button class="wave-btn" id="wave-btn">▶ Начать волну 1</button>
+    </div>
+  `;
+
+  const waveLabel = root.querySelector<HTMLSpanElement>("#wave-label")!;
+  const hpFill = root.querySelector<HTMLDivElement>("#hp-fill")!;
+  const hpLabel = root.querySelector<HTMLSpanElement>("#hp-label")!;
+  const goldLabel = root.querySelector<HTMLSpanElement>("#gold-label")!;
+  const toast = root.querySelector<HTMLDivElement>("#toast")!;
+  const relicTray = root.querySelector<HTMLDivElement>("#relic-tray")!;
+  const wrap = root.querySelector<HTMLDivElement>("#canvas-wrap")!;
+  const canvas = root.querySelector<HTMLCanvasElement>("#game-canvas")!;
+  const towerPanel = root.querySelector<HTMLDivElement>("#tower-panel")!;
+  const towerShop = root.querySelector<HTMLDivElement>("#tower-shop")!;
+  const waveBtn = root.querySelector<HTMLButtonElement>("#wave-btn")!;
+  const openShopBtn = root.querySelector<HTMLButtonElement>("#open-shop")!;
+  const pauseBtn = root.querySelector<HTMLButtonElement>("#pause-btn")!;
+  const pauseOverlay = root.querySelector<HTMLDivElement>("#pause-overlay")!;
+  const resumeBtn = root.querySelector<HTMLButtonElement>("#resume-btn")!;
+  const quitBtn = root.querySelector<HTMLButtonElement>("#quit-btn")!;
+
+  const ctx = canvas.getContext("2d")!;
+
+  let cellSize = 32;
+  let pendingTowerId: TowerId | null = null;
+  let paused = false;
+  let lastToastText: string | null = null;
+  let toastHideTimer: number | undefined;
+
+  const towerButtons = new Map<TowerId, HTMLButtonElement>();
+  for (const id of TOWER_ORDER) {
+    const def = TOWER_DEFS[id];
+    const btn = document.createElement("button");
+    btn.className = "tower-btn";
+    btn.innerHTML = `<span class="icon">${def.icon}</span><span class="cost">${def.cost}</span>`;
+    btn.title = `${def.name} — ${def.description}`;
+    btn.addEventListener("click", () => {
+      if (pendingTowerId === id) {
+        pendingTowerId = null;
+      } else {
+        pendingTowerId = id;
+        engine.selectTower(null);
+      }
+      for (const [tid, b] of towerButtons) b.classList.toggle("selected", tid === pendingTowerId);
+    });
+    towerShop.appendChild(btn);
+    towerButtons.set(id, btn);
+  }
+
+  const engine = new GameEngine(meta, {
+    onSnapshot: (snap) => updateHud(snap),
+    onGemsEarned: (n) => callbacks.onGemsEarned(n),
+    onRunEnded: (result) => {
+      setTimeout(() => callbacks.onRunEnded(result), 400);
+    },
+  });
+
+  function resize() {
+    const rect = wrap.getBoundingClientRect();
+    const availW = Math.max(80, rect.width - 8);
+    const availH = Math.max(80, rect.height - 8);
+    cellSize = Math.max(18, Math.floor(Math.min(availW / GRID_COLS, availH / GRID_ROWS)));
+    const cssW = cellSize * GRID_COLS;
+    const cssH = cellSize * GRID_ROWS;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = cssW + "px";
+    canvas.style.height = cssH + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  const ro = new ResizeObserver(() => resize());
+  ro.observe(wrap);
+  resize();
+
+  function showToast(msg: string | null) {
+    if (!msg) {
+      toast.classList.remove("show");
+      lastToastText = null;
+      return;
+    }
+    if (msg === lastToastText) return;
+    lastToastText = msg;
+    toast.textContent = msg;
+    toast.classList.add("show");
+    if (toastHideTimer) window.clearTimeout(toastHideTimer);
+    toastHideTimer = window.setTimeout(() => toast.classList.remove("show"), 2600);
+  }
+
+  function renderRelicTray(relicIds: string[]) {
+    if (relicIds.length === (relicTray.childElementCount)) return;
+    relicTray.innerHTML = "";
+    for (const id of relicIds) {
+      const relic = relicById(id);
+      if (!relic) continue;
+      const chip = document.createElement("div");
+      chip.className = "relic-chip";
+      chip.textContent = relic.icon;
+      chip.title = `${relic.name} — ${relic.description}`;
+      relicTray.appendChild(chip);
+    }
+  }
+
+  function renderTowerPanel(uid: number) {
+    const tower = engine.towers.find((t) => t.uid === uid);
+    if (!tower) {
+      towerPanel.classList.add("hidden");
+      return;
+    }
+    const def = TOWER_DEFS[tower.defId];
+    const maxed = tower.runLevel >= MAX_RUN_LEVEL;
+    const upgradeCost = runUpgradeCost(tower.defId, tower.runLevel + 1);
+    const refund = sellRefund(tower.defId, tower.runLevel);
+    towerPanel.classList.remove("hidden");
+    towerPanel.innerHTML = `
+      <div class="row">
+        <span class="name">${def.icon} ${def.name} · ур.${tower.runLevel}</span>
+        <button class="mini-btn sell" style="flex:none;padding:6px 8px;" id="tp-close">✕</button>
+      </div>
+      <div class="row actions">
+        <button class="mini-btn upgrade" id="tp-upgrade" ${maxed || engine.gold < upgradeCost ? "disabled" : ""}>
+          ${maxed ? "Макс. уровень" : `⬆ Улучшить (${upgradeCost}💰)`}
+        </button>
+        <button class="mini-btn sell" id="tp-sell">💀 Продать (${refund}💰)</button>
+      </div>
+    `;
+    towerPanel.querySelector("#tp-upgrade")?.addEventListener("click", () => engine.upgradeTower(uid));
+    towerPanel.querySelector("#tp-sell")?.addEventListener("click", () => engine.sellTower(uid));
+    towerPanel.querySelector("#tp-close")?.addEventListener("click", () => engine.selectTower(null));
+  }
+
+  function updateHud(snap: RunSnapshot) {
+    waveLabel.textContent = String(snap.wave) + (snap.isBossWave && snap.bossActive ? " 👑" : "");
+    const ratio = snap.crystalMaxHp > 0 ? snap.crystalHp / snap.crystalMaxHp : 0;
+    hpFill.style.width = `${Math.max(0, ratio * 100)}%`;
+    hpLabel.textContent = `${snap.crystalHp}/${snap.crystalMaxHp}${snap.crystalShields > 0 ? " 🛡️×" + snap.crystalShields : ""}`;
+    goldLabel.textContent = String(snap.gold);
+    showToast(snap.lastMessage);
+    renderRelicTray(snap.relics);
+
+    for (const [id, btn] of towerButtons) {
+      btn.classList.toggle("unaffordable", snap.gold < TOWER_DEFS[id].cost);
+    }
+
+    if (snap.phase === "building" || snap.phase === "wave-clear") {
+      waveBtn.classList.remove("hidden");
+      waveBtn.textContent = snap.wave === 0 ? "▶ Начать волну 1" : `▶ Волна ${snap.wave + 1}`;
+    } else {
+      waveBtn.classList.add("hidden");
+    }
+
+    if (snap.selectedTowerUid != null) {
+      renderTowerPanel(snap.selectedTowerUid);
+    } else {
+      towerPanel.classList.add("hidden");
+    }
+  }
+
+  waveBtn.addEventListener("click", () => engine.startNextWave());
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (paused) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const col = Math.floor((px / rect.width) * GRID_COLS);
+    const row = Math.floor((py / rect.height) * GRID_ROWS);
+    if (col < 0 || row < 0 || col >= GRID_COLS || row >= GRID_ROWS) return;
+
+    if (pendingTowerId) {
+      engine.placeTower(col, row, pendingTowerId);
+      return;
+    }
+    const tower = engine.towers.find((t) => t.col === col && t.row === row);
+    engine.selectTower(tower ? tower.uid : null);
+  });
+
+  function setPaused(v: boolean) {
+    paused = v;
+    pauseBtn.textContent = paused ? "▶" : "⏸";
+    pauseOverlay.classList.toggle("hidden", !paused);
+  }
+  pauseBtn.addEventListener("click", () => setPaused(!paused));
+  resumeBtn.addEventListener("click", () => setPaused(false));
+  quitBtn.addEventListener("click", () => goto("menu"));
+
+  openShopBtn.addEventListener("click", () => openShopModal());
+
+  function openShopModal() {
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+    const sheet = document.createElement("div");
+    sheet.className = "modal-sheet";
+    backdrop.appendChild(sheet);
+
+    const items: { id: string; name: string; icon: string; desc: string }[] = [
+      { id: "repair", name: "Ремонт кристалла", icon: "🔧", desc: "Восстановить 30 HP кристалла" },
+      { id: "icewave", name: "Ледяная волна", icon: "🌨️", desc: "Заморозить всех врагов на поле на 3 сек." },
+      ...engine.getShopItems().map((s) => {
+        const relic = relicById(s.id)!;
+        return { id: s.id, name: relic.name, icon: relic.icon, desc: relic.description };
+      }),
+    ];
+
+    function rebuild() {
+      sheet.innerHTML = `<h3>🛒 Временные усиления (за золото, до конца забега)</h3>`;
+      for (const item of items) {
+        const cost = engine.shopItemCost(item.id);
+        const row = document.createElement("div");
+        row.className = "shop-item";
+        row.innerHTML = `
+          <span class="icon">${item.icon}</span>
+          <div class="info"><div class="name">${item.name}</div><div class="desc">${item.desc}</div></div>
+          <button class="upgrade-buy" ${engine.gold < cost ? "disabled" : ""}>${cost}💰</button>
+        `;
+        row.querySelector("button")?.addEventListener("click", () => {
+          if (engine.buyShopItem(item.id)) rebuild();
+        });
+        sheet.appendChild(row);
+      }
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "modal-close";
+      closeBtn.textContent = "Закрыть";
+      closeBtn.addEventListener("click", () => backdrop.remove());
+      sheet.appendChild(closeBtn);
+    }
+    rebuild();
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.remove();
+    });
+    wrap.appendChild(backdrop);
+  }
+
+  let lastTime = performance.now();
+  function loop(now: number) {
+    if (!canvas.isConnected) {
+      ro.disconnect();
+      return;
+    }
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    if (!paused) engine.tick(dt);
+    engine.render(ctx, cellSize);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  if (import.meta.env.DEV) (window as any).__engine = engine;
+
+  return root;
+}

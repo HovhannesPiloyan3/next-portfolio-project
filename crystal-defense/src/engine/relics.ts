@@ -1,0 +1,149 @@
+import { RelicDef } from "./types";
+
+export const RELIC_DEFS: RelicDef[] = [
+  {
+    id: "sharp_arrows",
+    name: "Заточенные наконечники",
+    description: "+15% урон всех башен",
+    icon: "🗡️",
+    rarity: "common",
+  },
+  {
+    id: "rapid_loader",
+    name: "Быстрый механизм",
+    description: "+15% скорость атаки",
+    icon: "⚙️",
+    rarity: "common",
+  },
+  {
+    id: "long_scope",
+    name: "Дальний прицел",
+    description: "+18% дальность атаки",
+    icon: "🔭",
+    rarity: "common",
+  },
+  {
+    id: "golden_touch",
+    name: "Золотое прикосновение",
+    description: "+20% золота с врагов",
+    icon: "💰",
+    rarity: "common",
+  },
+  {
+    id: "frozen_core",
+    name: "Ледяное ядро",
+    description: "+25% силы заморозки",
+    icon: "🧊",
+    rarity: "common",
+  },
+  {
+    id: "blast_powder",
+    name: "Взрывной порох",
+    description: "+25% радиус взрыва пушек",
+    icon: "🧨",
+    rarity: "common",
+  },
+  {
+    id: "lucky_coin",
+    name: "Счастливая монета",
+    description: "+10% шанс критического удара (x2 урон)",
+    icon: "🍀",
+    rarity: "common",
+  },
+  {
+    id: "crystal_ward",
+    name: "Оберег кристалла",
+    description: "Блокирует один прорыв врага к кристаллу",
+    icon: "🛡️",
+    rarity: "rare",
+  },
+  {
+    id: "heart_of_mountain",
+    name: "Сердце горы",
+    description: "+25 максимального HP кристалла (восстанавливает сразу)",
+    icon: "❤️‍🔥",
+    rarity: "boss",
+  },
+  {
+    id: "meteor_core",
+    name: "Осколок метеора",
+    description: "Наносит урон всем врагам на поле сразу при получении",
+    icon: "☄️",
+    rarity: "boss",
+  },
+  {
+    id: "kings_crown",
+    name: "Корона короля",
+    description: "+30% урон и +30% золото до конца забега",
+    icon: "👑",
+    rarity: "boss",
+  },
+];
+
+export function relicById(id: string): RelicDef | undefined {
+  return RELIC_DEFS.find((r) => r.id === id);
+}
+
+export function rollRelic(rarity: "common" | "rare" | "boss"): RelicDef {
+  const pool =
+    rarity === "boss"
+      ? RELIC_DEFS.filter((r) => r.rarity === "boss" || r.rarity === "rare")
+      : rarity === "rare"
+        ? RELIC_DEFS.filter((r) => r.rarity === "rare" || r.rarity === "common")
+        : RELIC_DEFS.filter((r) => r.rarity === "common");
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+export interface RunModifiers {
+  damageMult: number;
+  fireRateMult: number;
+  rangeMult: number;
+  goldMult: number;
+  splashMult: number;
+  slowMult: number;
+  critChance: number;
+}
+
+export function computeRunModifiers(relicIds: string[]): RunModifiers {
+  const mods: RunModifiers = {
+    damageMult: 1,
+    fireRateMult: 1,
+    rangeMult: 1,
+    goldMult: 1,
+    splashMult: 1,
+    slowMult: 1,
+    critChance: 0,
+  };
+  for (const id of relicIds) {
+    switch (id) {
+      case "sharp_arrows":
+        mods.damageMult += 0.15;
+        break;
+      case "rapid_loader":
+        mods.fireRateMult += 0.15;
+        break;
+      case "long_scope":
+        mods.rangeMult += 0.18;
+        break;
+      case "golden_touch":
+        mods.goldMult += 0.2;
+        break;
+      case "frozen_core":
+        mods.slowMult += 0.25;
+        break;
+      case "blast_powder":
+        mods.splashMult += 0.25;
+        break;
+      case "lucky_coin":
+        mods.critChance += 0.1;
+        break;
+      case "kings_crown":
+        mods.damageMult += 0.3;
+        mods.goldMult += 0.3;
+        break;
+      default:
+        break;
+    }
+  }
+  return mods;
+}
