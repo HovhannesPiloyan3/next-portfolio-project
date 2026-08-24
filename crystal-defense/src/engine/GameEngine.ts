@@ -10,6 +10,7 @@ import {
   sellRefund,
 } from "./towerDefs";
 import {
+  BLOCK_CHANCE,
   ENEMY_DEFS,
   HEAL_PULSE_FRACTION,
   HEAL_PULSE_INTERVAL,
@@ -18,6 +19,8 @@ import {
   SPLIT_CHILD_GOLD_FRACTION,
   SPLIT_CHILD_HP_FRACTION,
   bossForWave,
+  tierColor,
+  tierName,
 } from "./enemyDefs";
 import { computeRunModifiers, rollRelic, relicById, RunModifiers } from "./relics";
 import { metaEffect } from "./metaUpgrades";
@@ -200,6 +203,8 @@ export class GameEngine {
       lastMessage: this.lastMessage,
       isBossWave: this.currentWavePlan?.isBossWave ?? false,
       bossActive: this.enemies.some((e) => e.isBoss),
+      tierColor: tierColor(Math.max(1, this.wave + 1)),
+      tierName: tierName(Math.max(1, this.wave + 1)),
     };
   }
 
@@ -428,6 +433,11 @@ export class GameEngine {
         abilityTimer: HEAL_PULSE_INTERVAL,
         isSplitChild: false,
         lastHealPulseAt: -999,
+        lastBlockAt: -999,
+        hasHealer: false,
+        hasAggro: false,
+        hasBlocker: false,
+        hasSplitter: false,
       };
       this.enemies.push(enemy);
       this.bossPending = false;
@@ -461,6 +471,11 @@ export class GameEngine {
       abilityTimer: HEAL_PULSE_INTERVAL,
       isSplitChild: false,
       lastHealPulseAt: -999,
+      lastBlockAt: -999,
+      hasHealer: entry.hasHealer,
+      hasAggro: entry.hasAggro,
+      hasBlocker: entry.hasBlocker,
+      hasSplitter: entry.hasSplitter,
     };
     this.enemies.push(enemy);
   }
@@ -476,6 +491,10 @@ export class GameEngine {
         isElite: false,
         isBoss: false,
         isSplitChild: true,
+        hasHealer: false,
+        hasAggro: false,
+        hasBlocker: false,
+        hasSplitter: false,
         pos: { ...parent.pos },
         pathIndex: parent.pathIndex,
         slowUntil: 0,
@@ -491,6 +510,10 @@ export class GameEngine {
   }
 
   // ---------- combat ----------
+
+  getTowerStats(tower: TowerInstance) {
+    return this.effectiveTowerStats(tower);
+  }
 
   private effectiveTowerStats(tower: TowerInstance) {
     const def = TOWER_DEFS[tower.defId];
@@ -540,10 +563,10 @@ export class GameEngine {
       const dist = Math.hypot(e.pos.col - cx, e.pos.row - cy);
       if (dist <= range) inRange.push(e);
     }
+    const priority = (e: EnemyInstance) => (e.hasHealer ? 2 : e.hasAggro ? 1 : 0);
     inRange.sort((a, b) => {
-      const priorityA = a.kind === "healer" ? 1 : 0;
-      const priorityB = b.kind === "healer" ? 1 : 0;
-      if (priorityA !== priorityB) return priorityB - priorityA;
+      const diff = priority(b) - priority(a);
+      if (diff !== 0) return diff;
       return b.pathIndex - a.pathIndex;
     });
     return inRange.slice(0, count);
@@ -609,6 +632,10 @@ export class GameEngine {
   }
 
   private dealDamage(enemy: EnemyInstance, amount: number) {
+    if (enemy.hasBlocker && Math.random() < BLOCK_CHANCE) {
+      enemy.lastBlockAt = this.time;
+      return;
+    }
     if (this.brittleIceActive && (this.time < enemy.slowUntil || this.time < enemy.stunUntil)) {
       amount *= 1.25;
     }
@@ -630,14 +657,24 @@ export class GameEngine {
       this.setMessage(`Босс ${enemy.name} повержен!`);
       return;
     }
-    if (enemy.kind === "splitter" && !enemy.isSplitChild) {
+    if (enemy.hasSplitter && !enemy.isSplitChild) {
       this.spawnSplitChildren(enemy);
     }
 
-    const chance = enemy.isElite ? 0.1 : 0.025;
+    const affixCount = [enemy.isElite, enemy.hasHealer, enemy.hasAggro, enemy.hasBlocker, enemy.hasSplitter].filter(
+      Boolean
+    ).length;
+    const chance = this.dropChanceFor(affixCount);
     if (Math.random() < chance) {
-      this.spawnChest(enemy.pos.col, enemy.pos.row, enemy.isElite ? "rare" : "common");
+      this.spawnChest(enemy.pos.col, enemy.pos.row, affixCount > 0 ? "rare" : "common");
     }
+  }
+
+  private dropChanceFor(affixCount: number): number {
+    if (affixCount === 0) return 0.025;
+    const waveCompensation = Math.max(0.4, 1 - (this.wave - 1) * 0.015);
+    const affixBonus = 1 + (affixCount - 1) * 0.15;
+    return 0.1 * waveCompensation * affixBonus;
   }
 
   private spawnChest(col: number, row: number, rarity: ChestDrop["rarity"]) {
@@ -743,7 +780,7 @@ export class GameEngine {
 
   private tickAbilities(dt: number) {
     for (const healer of this.enemies) {
-      if (healer.kind !== "healer") continue;
+      if (!healer.hasHealer) continue;
       healer.abilityTimer -= dt;
       if (healer.abilityTimer > 0) continue;
       healer.abilityTimer = HEAL_PULSE_INTERVAL;
@@ -968,7 +1005,7 @@ export class GameEngine {
       const radius = (e.isBoss ? 0.42 : e.isElite ? 0.34 : 0.28) * cellSize;
 
       const pulseAge = this.time - e.lastHealPulseAt;
-      if (e.kind === "healer" && pulseAge >= 0 && pulseAge < 0.5) {
+      if (e.hasHealer && pulseAge >= 0 && pulseAge < 0.5) {
         const t = pulseAge / 0.5;
         ctx.beginPath();
         ctx.arc(cx, cy, HEAL_PULSE_RADIUS * cellSize * t, 0, Math.PI * 2);
@@ -977,6 +1014,16 @@ export class GameEngine {
         ctx.stroke();
       }
 
+      const blockAge = this.time - e.lastBlockAt;
+      if (blockAge >= 0 && blockAge < 0.3) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(148,163,184,${0.8 * (1 - blockAge / 0.3)})`;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      const tint = tierColor(this.wave);
       if (e.isElite || e.isBoss) {
         ctx.beginPath();
         ctx.arc(cx, cy, radius + 3, 0, Math.PI * 2);
@@ -987,7 +1034,7 @@ export class GameEngine {
 
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fillStyle = e.color;
+      ctx.fillStyle = tint;
       ctx.fill();
 
       ctx.font = `${radius * 1.3}px sans-serif`;
@@ -1009,6 +1056,19 @@ export class GameEngine {
         ctx.font = `${cellSize * 0.26}px sans-serif`;
         statusIcons.forEach((icon, i) => {
           ctx.fillText(icon, cx + radius * 0.9 + i * cellSize * 0.24, cy - radius * 0.9);
+        });
+        ctx.font = `${radius * 1.3}px sans-serif`;
+      }
+
+      const affixIcons: string[] = [];
+      if (e.hasHealer) affixIcons.push("💉");
+      if (e.hasAggro) affixIcons.push("📢");
+      if (e.hasBlocker) affixIcons.push("🛡️");
+      if (e.hasSplitter) affixIcons.push("🟣");
+      if (affixIcons.length > 0) {
+        ctx.font = `${cellSize * 0.24}px sans-serif`;
+        affixIcons.forEach((icon, i) => {
+          ctx.fillText(icon, cx - radius * 0.9 - i * cellSize * 0.22, cy - radius * 0.9);
         });
         ctx.font = `${radius * 1.3}px sans-serif`;
       }

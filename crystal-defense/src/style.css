@@ -409,6 +409,15 @@ button {
   padding-left: 36px;
 }
 
+.tower-stats-row {
+  font-size: 0.76rem;
+  color: var(--muted);
+  text-align: center;
+  background: var(--panel-2);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
 .tower-panel {
   position: absolute;
   left: 50%;

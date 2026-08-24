@@ -104,6 +104,24 @@ export interface RunModifiers {
   critChance: number;
 }
 
+const NON_STACKING_IDS = new Set(["crystal_ward", "heart_of_mountain", "meteor_core"]);
+
+export function describeStack(id: string, count: number): string {
+  if (NON_STACKING_IDS.has(id)) return count > 1 ? `×${count}` : "";
+  const base = computeRunModifiers([]);
+  const withStack = computeRunModifiers(Array(count).fill(id));
+  const parts: string[] = [];
+  const pct = (key: keyof RunModifiers) => Math.round((withStack[key] - base[key]) * 100);
+  if (withStack.damageMult !== base.damageMult) parts.push(`+${pct("damageMult")}% урон`);
+  if (withStack.fireRateMult !== base.fireRateMult) parts.push(`+${pct("fireRateMult")}% скорость атаки`);
+  if (withStack.rangeMult !== base.rangeMult) parts.push(`+${pct("rangeMult")}% дальность`);
+  if (withStack.goldMult !== base.goldMult) parts.push(`+${pct("goldMult")}% золото`);
+  if (withStack.splashMult !== base.splashMult) parts.push(`+${pct("splashMult")}% радиус взрыва`);
+  if (withStack.slowMult !== base.slowMult) parts.push(`+${pct("slowMult")}% сила заморозки`);
+  if (withStack.critChance !== base.critChance) parts.push(`+${pct("critChance")}% шанс крита`);
+  return parts.join(", ");
+}
+
 export function computeRunModifiers(relicIds: string[]): RunModifiers {
   const mods: RunModifiers = {
     damageMult: 1,

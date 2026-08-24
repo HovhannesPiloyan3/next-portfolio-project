@@ -2,7 +2,7 @@ import { GameEngine } from "../engine/GameEngine";
 import { GRID_COLS, GRID_ROWS } from "../engine/grid";
 import { TOWER_DEFS, TOWER_ORDER, runUpgradeCost, sellRefund, MAX_RUN_LEVEL } from "../engine/towerDefs";
 import { findChoice, getChoices } from "../engine/towerUpgradeTree";
-import { relicById } from "../engine/relics";
+import { describeStack, relicById } from "../engine/relics";
 import { RunSaveData, clearRun, saveRun } from "../engine/runSave";
 import { GameEvent, MetaSave, RelicDef, RunSnapshot, TowerId } from "../engine/types";
 import * as sound from "../sound";
@@ -58,6 +58,7 @@ export function renderGame(
     </div>
   `;
 
+  const waveBadge = root.querySelector<HTMLDivElement>("#wave-badge")!;
   const waveLabel = root.querySelector<HTMLSpanElement>("#wave-label")!;
   const hpFill = root.querySelector<HTMLDivElement>("#hp-fill")!;
   const hpLabel = root.querySelector<HTMLSpanElement>("#hp-label")!;
@@ -87,6 +88,7 @@ export function renderGame(
   let lastToastText: string | null = null;
   let toastHideTimer: number | undefined;
   let lastTowerPanelSignature: string | null = null;
+  let lastRelicSignature: string | null = null;
 
   const towerButtons = new Map<TowerId, HTMLButtonElement>();
   function clearPendingTower() {
@@ -206,14 +208,16 @@ export function renderGame(
     toastHideTimer = window.setTimeout(() => toast.classList.remove("show"), 2600);
   }
 
-  function showRelicPopup(relic: RelicDef) {
+  function showRelicPopup(relic: RelicDef, count: number) {
     const overlay = document.createElement("div");
     overlay.className = "info-popover";
+    const stackLine = count > 1 ? describeStack(relic.id, count) : "";
     overlay.innerHTML = `
       <div class="info-card">
-        <div class="icon">${relic.icon}</div>
+        <div class="icon">${relic.icon}${count > 1 ? ` ×${count}` : ""}</div>
         <div class="name">${relic.name}</div>
         <div class="desc">${relic.description}</div>
+        ${stackLine ? `<div class="desc" style="margin-top:6px;color:var(--gem);font-weight:700;">Суммарно: ${stackLine}</div>` : ""}
       </div>
     `;
     overlay.addEventListener("click", () => overlay.remove());
@@ -221,15 +225,19 @@ export function renderGame(
   }
 
   function renderRelicTray(relicIds: string[]) {
-    if (relicIds.length === relicTray.childElementCount) return;
+    const signature = relicIds.join(",");
+    if (signature === lastRelicSignature) return;
+    lastRelicSignature = signature;
+    const counts = new Map<string, number>();
+    for (const id of relicIds) counts.set(id, (counts.get(id) ?? 0) + 1);
     relicTray.innerHTML = "";
-    for (const id of relicIds) {
+    for (const [id, count] of counts) {
       const relic = relicById(id);
       if (!relic) continue;
       const chip = document.createElement("div");
       chip.className = "relic-chip";
-      chip.textContent = relic.icon;
-      chip.addEventListener("click", () => showRelicPopup(relic));
+      chip.textContent = count > 1 ? `${relic.icon}×${count}` : relic.icon;
+      chip.addEventListener("click", () => showRelicPopup(relic, count));
       relicTray.appendChild(chip);
     }
   }
@@ -255,6 +263,16 @@ export function renderGame(
       .map((id) => findChoice(tower.defId, id))
       .filter((c): c is NonNullable<typeof c> => !!c);
 
+    const stats = engine.getTowerStats(tower);
+    const statParts = [
+      `⚔️ ${stats.damage.toFixed(1)}`,
+      `🎯 ${stats.range.toFixed(1)}`,
+      `⏱️ ${stats.fireRate.toFixed(2)}/с`,
+    ];
+    if (stats.splashRadius) statParts.push(`💥 ${stats.splashRadius.toFixed(1)}`);
+    if (stats.slowFactor) statParts.push(`❄️ ${Math.round(stats.slowFactor * 100)}%`);
+    if (stats.critChance > 0) statParts.push(`✨ крит ${Math.round(stats.critChance * 100)}%`);
+
     towerPanel.classList.remove("hidden");
     towerPanel.innerHTML = `
       <div class="row">
@@ -263,6 +281,7 @@ export function renderGame(
         }</span>
         <button class="mini-btn sell" style="flex:none;padding:6px 8px;" id="tp-close">✕</button>
       </div>
+      <div class="tower-stats-row">${statParts.join(" &nbsp;·&nbsp; ")}</div>
       ${
         choices
           ? `
@@ -302,6 +321,9 @@ export function renderGame(
 
   function updateHud(snap: RunSnapshot) {
     waveLabel.textContent = String(snap.wave) + (snap.isBossWave && snap.bossActive ? " 👑" : "");
+    waveBadge.style.borderColor = snap.tierColor;
+    waveBadge.style.color = snap.tierColor;
+    waveBadge.title = `Тир: ${snap.tierName}`;
     const ratio = snap.crystalMaxHp > 0 ? snap.crystalHp / snap.crystalMaxHp : 0;
     hpFill.style.width = `${Math.max(0, ratio * 100)}%`;
     hpLabel.textContent = `${snap.crystalHp}/${snap.crystalMaxHp}${snap.crystalShields > 0 ? " 🛡️×" + snap.crystalShields : ""}`;

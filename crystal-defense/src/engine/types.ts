@@ -29,7 +29,7 @@ export interface TowerInstance {
   tier2Choice?: string;
 }
 
-export type EnemyKind = "grunt" | "runner" | "brute" | "healer" | "splitter";
+export type EnemyKind = "grunt" | "runner" | "brute";
 
 export interface EnemyDef {
   kind: EnemyKind;
@@ -76,6 +76,11 @@ export interface EnemyInstance {
   abilityTimer: number;
   isSplitChild: boolean;
   lastHealPulseAt: number;
+  lastBlockAt: number;
+  hasHealer: boolean;
+  hasAggro: boolean;
+  hasBlocker: boolean;
+  hasSplitter: boolean;
 }
 
 export interface Projectile {
@@ -182,4 +187,6 @@ export interface RunSnapshot {
   lastMessage: string | null;
   isBossWave: boolean;
   bossActive: boolean;
+  tierColor: string;
+  tierName: string;
 }
