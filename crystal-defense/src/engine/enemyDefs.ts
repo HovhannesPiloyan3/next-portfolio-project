@@ -40,6 +40,9 @@ export const SPLIT_CHILD_HP_FRACTION = 0.4;
 export const SPLIT_CHILD_GOLD_FRACTION = 0.3;
 export const SPLIT_CHILD_COUNT = 2;
 export const BLOCK_CHANCE = 0.3;
+// Боссы сопротивляются контролю: замедление у них капается ниже,
+// а полный стан (заморозка) на них вообще не действует.
+export const BOSS_SLOW_CAP = 0.5;
 
 export interface AffixDef {
   id: "healer" | "aggro" | "blocker" | "splitter";

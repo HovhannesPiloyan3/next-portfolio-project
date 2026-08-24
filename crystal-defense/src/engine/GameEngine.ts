@@ -11,6 +11,7 @@ import {
 } from "./towerDefs";
 import {
   BLOCK_CHANCE,
+  BOSS_SLOW_CAP,
   ENEMY_DEFS,
   HEAL_PULSE_FRACTION,
   HEAL_PULSE_INTERVAL,
@@ -351,10 +352,7 @@ export class GameEngine {
         return false;
       }
       this.gold -= cost;
-      for (const e of this.enemies) {
-        e.slowUntil = this.time + 3;
-        e.slowFactor = Math.max(e.slowFactor, 0.5);
-      }
+      for (const e of this.enemies) this.applySlow(e, 0.5, 3);
       this.setMessage("Враги заморожены!");
       this.emitEvent({ type: "gold" });
       this.emit();
@@ -617,8 +615,7 @@ export class GameEngine {
       for (const e of this.enemies) {
         const dist = Math.hypot(e.pos.col - cx, e.pos.row - cy);
         if (dist > stats.range) continue;
-        e.slowUntil = Math.max(e.slowUntil, this.time + 0.4);
-        e.slowFactor = Math.max(e.slowFactor, fx.auraSlowFactor);
+        this.applySlow(e, fx.auraSlowFactor, 0.4);
       }
     }
   }
@@ -756,12 +753,22 @@ export class GameEngine {
       target.poisonDps = Math.max(target.poisonDps, p.poisonDps);
     }
     if (p.freezeChance && Math.random() < p.freezeChance) {
-      target.stunUntil = Math.max(target.stunUntil, this.time + (p.freezeDuration ?? 1));
+      this.applyStun(target, p.freezeDuration ?? 1);
     }
     if (p.slowFactor) {
-      target.slowUntil = Math.max(target.slowUntil, this.time + (p.slowDuration ?? 1.5));
-      target.slowFactor = Math.max(target.slowFactor, p.slowFactor);
+      this.applySlow(target, p.slowFactor, p.slowDuration ?? 1.5);
     }
+  }
+
+  private applySlow(target: EnemyInstance, factor: number, duration: number) {
+    const cap = target.isBoss ? BOSS_SLOW_CAP : 0.95;
+    target.slowUntil = Math.max(target.slowUntil, this.time + duration);
+    target.slowFactor = Math.max(target.slowFactor, Math.min(factor, cap));
+  }
+
+  private applyStun(target: EnemyInstance, duration: number) {
+    if (target.isBoss) return;
+    target.stunUntil = Math.max(target.stunUntil, this.time + duration);
   }
 
   private hitDamage(target: EnemyInstance, p: Projectile): number {
@@ -798,8 +805,7 @@ export class GameEngine {
             if (d <= p.splashRadius) {
               this.dealDamage(e, this.hitDamage(e, p) * (p.splashFalloff ?? 0.6));
               if (e.hp > 0 && p.splashSlowFactor) {
-                e.slowUntil = Math.max(e.slowUntil, this.time + (p.splashSlowDuration ?? 1.5));
-                e.slowFactor = Math.max(e.slowFactor, p.splashSlowFactor);
+                this.applySlow(e, p.splashSlowFactor, p.splashSlowDuration ?? 1.5);
               }
             }
           }

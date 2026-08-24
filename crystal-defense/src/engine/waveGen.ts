@@ -53,11 +53,25 @@ function splitterChance(wave: number): number {
   return wave >= 6 ? Math.min(0.04 + (wave - 5) * 0.012, 0.26) : 0;
 }
 
+// Каждые 10 волн враги получают заметный скачок силы поверх плавного
+// роста — иначе билд, собранный на ранних волнах, тянет бесконечно.
+function milestoneTier(wave: number): number {
+  return Math.floor((wave - 1) / 10);
+}
+
+function hpMilestoneMult(wave: number): number {
+  return 1 + milestoneTier(wave) * 0.35;
+}
+
+function dmgMilestoneMult(wave: number): number {
+  return 1 + milestoneTier(wave) * 0.25;
+}
+
 export function generateWave(wave: number): WavePlan {
   const isBossWave = wave % 5 === 0;
-  const hpScale = 1 + (wave - 1) * 0.2;
+  const hpScale = (1 + (wave - 1) * 0.2) * hpMilestoneMult(wave);
   const speedScale = 1 + Math.min((wave - 1) * 0.024, 0.5);
-  const dmgScale = 1 + (wave - 1) * 0.13;
+  const dmgScale = (1 + (wave - 1) * 0.13) * dmgMilestoneMult(wave);
   const goldScale = 1 + (wave - 1) * 0.05;
 
   const minionCount = isBossWave
